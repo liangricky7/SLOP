@@ -1,19 +1,5 @@
-# --- BMAD ---
-# Installer-managed tooling. Regenerated on every `bmad install`, so it is
-# noise in diffs and would conflict across machines. Hand-written overrides
-# under _bmad/custom/ are the exception and stay tracked.
-_bmad/*
-!_bmad/custom/
-_bmad/custom/*.user.toml
-
-# Installed BMAD skill definitions (~2 MB, installer-owned).
-.claude/skills/
-
 # Per-machine Claude Code settings (permissions, local paths).
 .claude/settings.local.json
-
-# NOTE: _bmad-output/ is deliberately NOT ignored — the PRD and planning
-# artifacts in there are real work product.
 
 # --- Secrets ---
 .env
