@@ -1,6 +1,6 @@
 'use server';
 
-import { and, eq, gt, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
@@ -30,7 +30,7 @@ export async function decide(leadId: string, kind: Decision): Promise<Result> {
   return { ok: true, message: kind === 'reject' ? 'Rejected. It won’t come back after this.' : 'Accepted. It’s yours.' };
 }
 
-/** The immediate undo: only your own decision, only while nothing else has changed it (rejections: within the window). */
+/** The immediate undo: only your own Curate decision, within the window, and only while nothing else has changed the lead. */
 export async function undoDecision(leadId: string, kind: Decision): Promise<Result> {
   const me = await guard();
   const rows =
@@ -38,12 +38,12 @@ export async function undoDecision(leadId: string, kind: Decision): Promise<Resu
       ? await db
           .update(leads)
           .set({ status: 'discovered', rejectedAt: null, rejectedBy: null })
-          .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW)))
+          .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW), isNull(leads.acceptedAt), isNull(leads.sheetRow)))
           .returning({ id: leads.id })
       : await db
           .update(leads)
           .set({ status: 'discovered', knowsFsae: false, acceptedAt: null, acceptedBy: null, ownerEmail: null })
-          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email)))
+          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email), gt(leads.acceptedAt, UNDO_WINDOW), isNull(leads.huntedAt)))
           .returning({ id: leads.id });
   if (!rows.length) return { ok: false, message: 'Can’t undo: the lead changed since.' };
   revalidatePath('/', 'layout');

@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { decide, undoDecision, type Decision } from '../actions/curate';
-import type { Result } from '../actions/companies';
-import { danger, gold, primary, secondary, Site } from '../ui';
+import { attempt, danger, gold, primary, secondary, Site } from '../ui';
 
 type Lead = {
   id: string;
@@ -22,8 +21,6 @@ const VERB: Record<Decision, string> = { accept: 'Accepted', fsae: 'Accepted (kn
 const kbd = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-b-2 border-zinc-300 bg-white px-1 text-[11px] font-semibold text-zinc-800';
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-// A thrown action (server restarted, SLOP locked, network down) counts as a failed save, never a silent success.
-const attempt = (p: Promise<Result>): Promise<Result> => p.catch(() => ({ ok: false, message: 'Not saved: the server didn’t answer. Reload, and unlock again if it asks.' }));
 
 /**
  * Gate 1. One keystroke = one decision: the lead leaves the queue at once and the
@@ -40,15 +37,19 @@ export function Deck({ initial }: { initial: Lead[] }) {
 
   const lead = queue[cur];
 
-  async function commit(kind: Decision, idx = cur) {
+  const seq = useRef(0); // Undo belongs to the latest decision, whichever save returns first
+
+  async function commit(kind: Decision) {
+    const idx = cur;
     const l = queue[idx];
+    const n = ++seq.current;
     if (!l) return;
     setQueue((q) => q.filter((x) => x.id !== l.id));
     setCur((c) => Math.max(0, Math.min(c, queue.length - 2)));
     setLast(null);
     setToast(`${VERB[kind]} ${l.name}${kind === 'reject' ? ' — it won’t come back after this.' : ' — it’s yours.'}`);
     const r = await attempt(decide(l.id, kind));
-    if (r.ok) return setLast({ lead: l, idx, kind });
+    if (r.ok) return void (n === seq.current && setLast({ lead: l, idx, kind }));
     // Someone else decided it: leave it gone and say who. Anything else: put it back.
     if (!/^Already/.test(r.message)) setQueue((q) => [...q.slice(0, idx), l, ...q.slice(idx)]);
     setToast(`${l.name}: ${r.message}`);
@@ -71,8 +72,9 @@ export function Deck({ initial }: { initial: Lead[] }) {
     setLast(null);
     const r = await attempt(undoDecision(l.id, kind));
     if (!r.ok) return setToast(`${l.name}: ${r.message}`);
-    setQueue((q) => [...q.slice(0, idx), l, ...q.slice(idx)]);
-    setCur(idx);
+    const at = Math.min(idx, queue.length);
+    setQueue((q) => [...q.slice(0, at), l, ...q.slice(at)]);
+    setCur(at);
     setToast(`Undone: ${l.name} is back in the queue.`);
   }
 
@@ -137,7 +139,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
           <h2 className="text-base font-semibold">Queue clear</h2>
           <p className="text-zinc-700">Nothing waiting for a decision. To find more companies, run discover and then preview in a terminal:</p>
           <code className="rounded-md bg-zinc-100 px-2.5 py-2 font-mono text-[13px]">npx tsx --env-file=.env.local src/pipeline/discover.ts</code>
-          <p className="text-xs text-zinc-600">Discover and preview aren’t built yet; they come later in v0.3.</p>
+          <p className="text-xs text-zinc-600">Discover and preview aren’t built yet.</p>
         </div>
       ) : list ? (
         <div role="list" aria-label="Leads to review" className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
@@ -152,7 +154,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="text-[15px] font-semibold">{l.name}</span>
                 {l.category && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-700">{l.category}</span>}
-                <Site website={l.website} domain={l.domain} className="text-[13px] text-tiger hover:underline" />
+                <Site website={l.website} domain={l.domain} className="text-[13px]" />
                 <span className="ml-auto inline-flex items-center gap-2">
                   {l.basis === 'metadata' && <MetaOnly />}
                   <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded bg-zinc-100">
@@ -168,13 +170,13 @@ export function Deck({ initial }: { initial: Lead[] }) {
                 <span className="text-xs text-zinc-600">Source: {l.source}</span>
                 {i === cur && (
                   <span className="ml-auto inline-flex flex-wrap gap-2">
-                    <button onClick={(e) => (e.stopPropagation(), commit('accept', i))} className={primary}>
+                    <button onClick={(e) => (e.stopPropagation(), commit('accept'))} className={primary}>
                       Accept <kbd className={kbd}>A</kbd>
                     </button>
-                    <button onClick={(e) => (e.stopPropagation(), commit('fsae', i))} className={`${secondary} border-tiger text-tiger`}>
+                    <button onClick={(e) => (e.stopPropagation(), commit('fsae'))} className={`${secondary} border-tiger text-tiger`}>
                       Accept · knows FSAE <kbd className={kbd}>F</kbd>
                     </button>
-                    <button onClick={(e) => (e.stopPropagation(), commit('reject', i))} className={danger}>
+                    <button onClick={(e) => (e.stopPropagation(), commit('reject'))} className={danger}>
                       Reject <kbd className={kbd}>R</kbd>
                     </button>
                   </span>
@@ -226,7 +228,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
                     <h2 className="text-[26px] font-bold">{lead.name}</h2>
                     {lead.category && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-700">{lead.category}</span>}
                   </div>
-                  <Site website={lead.website} domain={lead.domain} className="self-start text-sm text-tiger hover:underline" />
+                  <Site website={lead.website} domain={lead.domain} className="self-start text-sm" />
                   <p className="mt-1.5 text-base leading-normal text-zinc-800">{lead.why}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-zinc-100 pt-3.5">
@@ -255,16 +257,15 @@ export function Deck({ initial }: { initial: Lead[] }) {
         )
       )}
 
-      {toast && (
-        <div role="status" className="sticky bottom-4 flex items-center gap-4 self-center rounded-lg bg-zinc-900 py-2.5 pl-4 pr-3 text-[13px] text-white shadow-lg">
-          {toast}
-          {last && (
-            <button onClick={undo} className={`${gold} h-7`}>
-              Undo <kbd className={kbd}>U</kbd>
-            </button>
-          )}
-        </div>
-      )}
+      {/* Always in the page, so screen readers announce the first message too. */}
+      <div role="status" className={toast ? 'sticky bottom-4 flex items-center gap-4 self-center rounded-lg bg-zinc-900 py-2.5 pl-4 pr-3 text-[13px] text-white shadow-lg' : 'sr-only'}>
+        {toast}
+        {last && (
+          <button onClick={undo} className={`${gold} h-7`}>
+            Undo <kbd className={kbd}>U</kbd>
+          </button>
+        )}
+      </div>
     </main>
   );
 }
