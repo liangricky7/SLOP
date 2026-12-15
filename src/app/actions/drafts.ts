@@ -57,7 +57,7 @@ export async function undoReject(leadId: string): Promise<Result> {
   const rows = await db
     .update(leads)
     .set({ status: 'accepted', rejectedAt: null, rejectedBy: null })
-    .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW)))
+    .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW), or(isNotNull(leads.acceptedAt), isNotNull(leads.sheetRow))))
     .returning({ id: leads.id });
   return rows.length ? done('Undone. The lead is back.') : { ok: false, message: 'Can’t undo: the lead changed since.' };
 }
@@ -94,8 +94,8 @@ export async function saveDraft(emailId: string, subject: string, body: string):
   const me = await guard();
   const rows = await db
     .update(emails)
-    .set({ subject, body, status: 'drafted', approvedAt: null, approvedBy: null, copiedAt: null })
-    .where(and(eq(emails.id, emailId), inArray(emails.status, ['drafted', 'approved']), mine(me.email)))
+    .set({ subject, body, status: 'drafted', approvedAt: null, approvedBy: null })
+    .where(and(eq(emails.id, emailId), inArray(emails.status, ['drafted', 'approved']), isNull(emails.copiedAt), mine(me.email)))
     .returning({ id: emails.id });
   return rows.length ? done('Saved. It needs approval again.') : { ok: false, message: 'Not saved: the draft changed or isn’t yours.' };
 }
@@ -111,6 +111,8 @@ export async function approveDraft(emailId: string, subject: string, body: strin
   return rows.length ? done('Approved. Copy email is unlocked.') : { ok: false, message: 'Not approved: the draft changed or isn’t yours.' };
 }
 
+// ponytail: takeOver and markCopied each check the other table without a row lock, so a
+// millisecond-wide race remains; lock the lead row (FOR UPDATE) if two members ever hit it.
 export async function markCopied(emailId: string): Promise<Result> {
   const me = await guard();
   const rows = await db
@@ -136,7 +138,7 @@ export async function killDraft(emailId: string): Promise<Result> {
   const me = await guard();
   const rows = await db
     .delete(emails)
-    .where(and(eq(emails.id, emailId), inArray(emails.status, ['drafted', 'approved']), mine(me.email)))
+    .where(and(eq(emails.id, emailId), inArray(emails.status, ['drafted', 'approved']), isNull(emails.copiedAt), mine(me.email)))
     .returning({ id: emails.id });
   return rows.length ? done('Draft deleted. The lead stays accepted.') : { ok: false, message: 'Not deleted: it changed or isn’t yours.' };
 }

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { Result } from '../actions/companies';
 import { approveDraft, killDraft, markCopied, markSent, rejectLead, saveContact, saveDraft } from '../actions/drafts';
-import { danger, gold, label, primary, secondary } from '../ui';
+import { attempt, danger, gold, label, primary, secondary } from '../ui';
 
 
 function Status({ r }: { r: Result | null }) {
@@ -21,7 +21,7 @@ export function Act({ run, label, className = secondary }: { run: () => Promise<
   const [r, setR] = useState<Result | null>(null);
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <button type="button" disabled={pending} onClick={() => start(async () => setR(await run()))} className={className}>
+      <button type="button" disabled={pending} onClick={() => start(async () => setR(await attempt(run())))} className={className}>
         {label}
       </button>
       <Status r={r} />
@@ -43,7 +43,7 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
         className={danger}
         onClick={() =>
           start(async () => {
-            const res = await rejectLead(leadId);
+            const res = await attempt(rejectLead(leadId));
             if (res.ok) router.push(`/drafts?${new URLSearchParams({ ...(view && { view }), undo: leadId })}`);
             else setR(res);
           })
@@ -60,7 +60,7 @@ export function ContactForm({ leadId }: { leadId: string }) {
   const [r, setR] = useState<Result | null>(null);
   const field = 'h-9 w-full rounded-md border border-zinc-300 bg-white px-2.5 text-sm';
   return (
-    <form action={(fd) => start(async () => setR(await saveContact(leadId, fd)))} className="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-4">
+    <form action={(fd) => start(async () => setR(await attempt(saveContact(leadId, fd))))} className="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-4">
       <label className={label}>
         Name
         <input name="name" placeholder="Optional" className={field} />
@@ -96,7 +96,7 @@ type Draft = { id: string; subject: string; body: string; status: 'drafted' | 'a
 const PILL = {
   drafted: ['Drafted · needs approval', 'bg-zinc-100 text-zinc-700', 'Approve it to unlock Copy email.'],
   approved: ['Approved', 'bg-tiger-tint text-[#2e1254]', 'Copy it, paste into Gmail, send from there.'],
-  copied: ['Copied · not marked sent', 'bg-amber-100 text-zinc-900', 'Sent it? Mark sent. Otherwise it stays in Unresolved.'],
+  copied: ['Copied · not marked sent', 'bg-amber-100 text-zinc-900', 'Sent it? Mark sent. Otherwise it stays in Unresolved; it can’t be edited or killed now.'],
   edited: ['Edited · save to keep', 'bg-zinc-100 text-zinc-700', 'Saving an edit sends it back for approval.'],
 } as const;
 
@@ -106,7 +106,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
   const dirty = subject !== draft.subject || body !== draft.body;
-  const run = (fn: () => Promise<Result>) => start(async () => setR(await fn()));
+  const run = (fn: () => Promise<Result>) => start(async () => setR(await attempt(fn())));
   const pill = PILL[dirty ? 'edited' : draft.copied ? 'copied' : draft.status];
   const field = 'w-full rounded-md border border-zinc-300 bg-white px-2.5 py-2 text-sm';
 
@@ -119,11 +119,11 @@ export function DraftEditor({ draft }: { draft: Draft }) {
       </div>
       <label className={label}>
         Subject
-        <input value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
+        <input value={subject} readOnly={draft.copied} onChange={(e) => setSubject(e.target.value)} className={field} />
       </label>
       <label className={label}>
         Body
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className={`${field} resize-y leading-relaxed`} />
+        <textarea value={body} readOnly={draft.copied} onChange={(e) => setBody(e.target.value)} rows={12} className={`${field} resize-y leading-relaxed`} />
       </label>
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {dirty && (
@@ -138,8 +138,10 @@ export function DraftEditor({ draft }: { draft: Draft }) {
           disabled={pending || draft.status !== 'approved' || dirty}
           onClick={() =>
             run(async () => {
-              await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
-              return markCopied(draft.id);
+              // Record the copy first: an unrecorded copy is invisible to Take over.
+              const res = await markCopied(draft.id);
+              if (res.ok) await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+              return res;
             })
           }
           className={gold}
@@ -150,7 +152,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
           Mark sent
         </button>
         <Status r={r} />
-        <button disabled={pending} onClick={() => run(() => killDraft(draft.id))} className={`${danger} ml-auto`}>
+        <button disabled={pending || draft.copied} onClick={() => run(() => killDraft(draft.id))} className={`${danger} ml-auto`}>
           Kill draft
         </button>
       </div>
