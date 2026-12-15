@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.21.0",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.0",
     "drizzle-orm": "0.45.4",
     "next": "16.5.1",
     "postgres": "4.3.0",

@@ -153,7 +153,7 @@ Contents: identity (LSU TigerRacing, FSAE **Electric**, 12+ years, LSU's premier
 Members sign in so gate decisions and ownership have a name on them. **The sign-in mechanism is temporary scaffolding** until SLOP merges into the TigerRacing system, which will supply identity.
 
 - Dev: Supabase Auth with Google OAuth, via `@supabase/ssr`, **server-side only**. Allowed members = the comma-separated `ALLOWED_EMAILS` in `.env.local`; anyone else is refused after sign-in.
-- All of it lives in `src/lib/auth.ts` plus the callback route `src/app/auth/callback/route.ts`. Nothing else imports Supabase Auth. No roles, no invites, no profile pages, no member table.
+- All of it lives in `src/lib/auth.ts` plus the callback route `src/app/auth/callback/route.ts`; `src/proxy.ts` only calls `refreshSession()` from it (server components can't write the refreshed session cookie). Nothing else imports Supabase Auth. Until `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set, `auth.ts` falls back to a stand-in: the first `ALLOWED_EMAILS` entry is the member. No roles, no invites, no profile pages, no member table.
 - The root layout checks `currentMember()` per request (after the key gate) to show the sign-in screen; the data-layer guard enforces it, as for the key.
 - Batch scripts run as the person at the terminal and record no member; their provenance is enough.
 
