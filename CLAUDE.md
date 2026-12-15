@@ -112,7 +112,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
 Three tables: `leads`, `emails`, `sponsorships`. Ids are app-generated opaque strings; timestamps are `timestamptz` (UTC); people are referenced by email. Schema ships via `npx drizzle-kit push` (no migration files).
 
 - `leads.status`: `discovered | accepted | rejected` (no snooze). `leads.ownerEmail` null until accepted; imported leads start unowned.
-- `provenance` (`jsonb`): `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref }` — `ref` = Places place_id, result URL, or sheet row.
+- `provenance` (`jsonb`): `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref, record? }` — `ref` = Places place_id, result URL, or sheet row; `record` = the API result's own title and excerpt (Discover only), the retrieved text Preview may quote when the site can't be read.
 - `previewBasis`: `fetched | metadata`. `contactSource`: `preview | hunt | manual`.
 - `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row. History rows from Import have no subject or body. `emails.season` is written when the email is marked sent (`seasonOf(sentAt)`), or by Import for history rows (the workbook's season, even when its Date cell is blank).
 - `sponsorships`: `{ id, leadId, season, status: 'in_talks' | 'sponsor' | 'declined', note, updatedAt, updatedBy }`, unique on `(leadId, season)`.
