@@ -39,7 +39,7 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
   const [r, setR] = useState<{ ok: boolean; message: string } | null>(null);
   useEffect(() => setShown(value), [value]);
   return (
-    <span className="flex flex-col gap-0.5">
+    <span className="inline-flex items-center gap-1.5">
       <select
         aria-label={label}
         value={shown}
@@ -53,7 +53,7 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
             setR(res);
           });
         }}
-        className={`h-8 rounded-md border bg-white px-1.5 text-[13px] hover:brightness-95 ${TONE[shown as Sponsor]}`}
+        className={`h-7 rounded-md border bg-white px-1 text-[12px] hover:brightness-95 ${TONE[shown as Sponsor]}`}
       >
         {(Object.keys(SPONSOR_LABEL) as Sponsor[]).map((k) => (
           <option key={k} value={k}>
@@ -61,8 +61,9 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
           </option>
         ))}
       </select>
-      <span role="status" className={`text-[13px] ${r?.ok === false ? 'font-semibold text-red-800' : 'font-semibold text-green-800'}`}>
-        {r?.message}
+      {/* Compact: a tick on success (the select already shows the value); the full message only when it failed. */}
+      <span role="status" title={r?.message} className={`text-[12px] font-semibold ${r?.ok === false ? 'text-red-800' : 'text-green-800'}`}>
+        {r && (r.ok ? '✓' : r.message)}
       </span>
     </span>
   );
