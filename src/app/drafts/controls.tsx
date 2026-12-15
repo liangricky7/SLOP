@@ -55,7 +55,7 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
   );
 }
 
-type Known = { name: string | null; role: string | null; email: string | null };
+type Known = { name: string | null; role: string | null; email: string | null; confidence: string | null };
 export function ContactForm({ leadId, known }: { leadId: string; known: Known }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
@@ -76,7 +76,7 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
       </label>
       <label className={label}>
         How sure?
-        <select name="confidence" defaultValue="guessed" className={field}>
+        <select name="confidence" defaultValue={known.confidence ?? 'guessed'} className={field}>
           <option value="found">Found on their site</option>
           <option value="guessed">Guessed</option>
           <option value="none">No usable contact</option>

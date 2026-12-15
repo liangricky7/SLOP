@@ -36,7 +36,8 @@ export async function readContext(file: string): Promise<string> {
 export const nullable = { anyOf: [{ type: 'string' }, { type: 'null' }] };
 
 // Curly quotes and the ellipsis character fold to ASCII: the model often straightens them when quoting.
-const squash = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/\s+/g, ' ').trim().toLowerCase();
+// Parse spaces every element, so "<b>Acme</b>, a shop" reads "Acme , a shop": drop space before punctuation on both sides.
+const squash = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/\s+/g, ' ').replace(/\s+(?=[,.;:!?)])/g, '').trim().toLowerCase();
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Words that open a sentence without naming anything; everything else capitalized counts as a name.
 const STARTERS = 'the this that these those its it their they there here since as with from in at for on by after when while congratulations thanks thank'.split(' ');
@@ -62,7 +63,7 @@ export function supported(claim: string | null, evidence: string | null, retriev
   // A sentence's first word may be a verb in another form ("Machines …" from "we machine …"): its stem must be on the page.
   const openers = [...claim.matchAll(/(?<=[.!?]\s|^)([A-Z][\w&'-]*)/g)].map((m) => m[1].toLowerCase());
   const stem = (w: string) => w.replace(/(es|s|ed|ing)$/, '');
-  return named.every((w) => free.has(w) || onPage(w)) && openers.every((w) => free.has(w) || onPage(w) || (stem(w).length >= 4 && onPage(stem(w), '\\p{L}*')));
+  return named.every((w) => free.has(w) || onPage(w)) && openers.every((w) => free.has(w) || onPage(w) || (stem(w).length >= 4 && onPage(stem(w), '(e|es|s|ed|ing)?')));
 }
 
 /** One model call: what to do, what to read, and the JSON shape to return. */

@@ -10,7 +10,7 @@ import { normalizeCompany } from '@/db/normalize';
 // Schools, universities, student and FSAE teams: peers, not sponsors.
 const SCHOOL_TYPES = new Set(['school', 'primary_school', 'secondary_school', 'university', 'preschool', 'library']);
 // Not "academy" (Academy Sports) or bare "club" (Sam's Club): Places types catch those schools.
-const SCHOOL_NAME = /\b(university|college|school|student|students|formula sae|fsae|racing team|tiger ?racing|baja (sae|team)|solar car|(electric )?vehicle team|(robotics|racing|motorsports?|engineering|automotive) (club|team|society)|first robotics)\b/i;
+const SCHOOL_NAME = /\b(university|college|school|student|students|formula sae|fsae|racing team|tiger ?racing|baja (sae|team)|solar car team|electric vehicle team|(robotics|racing|motorsports?|engineering|automotive) (club|team|society)|first robotics (team|competition))\b/i;
 // Government and nonprofits: rarely sponsor student teams.
 const GOV_TYPES = new Set(['local_government_office', 'city_hall', 'courthouse', 'embassy', 'police', 'fire_station', 'post_office', 'church', 'place_of_worship', 'mosque', 'synagogue', 'hindu_temple']);
 // Foundation/Association/Society only as a nonprofit's name ("X Foundation", "Society of Y"), so "Foundation Repair" passes.
@@ -18,13 +18,7 @@ const GOV_TYPES = new Set(['local_government_office', 'city_hall', 'courthouse',
 // Tested on the normalized name, so a legal suffix ("Acme Foundation, Inc.") doesn't hide it.
 const GOV_NAME = /^(city|county|parish|town) of\b|\b(charity|ministries|department of|united way)\b|\b(foundation|association|society)(\s+(of|for)\b|$)/;
 const NONPROFIT_TLD = /\.(edu|gov|mil|org)$|\.k12\./;
-const hostOf = (w?: string | null) => {
-  try {
-    return w ? new URL(/^https?:\/\//i.test(w) ? w : `https://${w}`).hostname.toLowerCase() : '';
-  } catch {
-    return '';
-  }
-};
+const hostOf = (w?: string | null) => (w && URL.parse(/^https?:\/\//i.test(w) ? w : `https://${w}`)?.hostname.toLowerCase()) || '';
 
 /** Why this company is excluded, or null if it may be inserted. */
 export function excluded(c: { name: string; domain: string | null; website?: string | null; types: string[] }): string | null {

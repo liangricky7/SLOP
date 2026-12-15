@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '@/db';
-import { normalizeDomain, personName } from '@/db/normalize';
+import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
 import { bare, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
@@ -95,9 +95,10 @@ export function contactPages(home: Page): string[] {
 /** first.last@domain from a two-plus-word name. Always labelled `guessed`: SLOP never sees a bounce. */
 export function guessEmail(name: string, domain: string | null): string | null {
   const parts = (personName(name) ?? [])
-    .map((w) => w.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z-]/g, ''))
+    .map((w) => fold(w).replace(/[^a-z-]/g, ''))
     .filter(Boolean);
-  return domain && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
+  // joes.wixsite.com takes no mail: nothing to guess at.
+  return domain && !SITE_BUILDER.test(domain.split('.').slice(-2).join('.')) && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
 }
 
 /**

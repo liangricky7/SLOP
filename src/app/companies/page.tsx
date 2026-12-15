@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
+import { fold } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
@@ -32,11 +33,11 @@ export default async function Companies({ searchParams }: { searchParams: Promis
   const fOwner = pick('owner', ['me', 'none']);
   const sort = pick('sort', ['last', 'sponsor']);
   const group = pick('group', ['sponsor', 'contact']);
-  const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
   const now = (id: string) => at(h, id, season);
 
   // Counts cover companies the team has dealt with: a discovered lead with no history isn't "not contacted" yet.
-  const counted = all.filter((c) => c.status !== 'discovered' || h.has(c.id));
+  const unreviewed = (c: (typeof all)[number]) => c.status === 'discovered' && !h.has(c.id);
+  const counted = all.filter((c) => !unreviewed(c));
   const chips = [
     { label: 'Contacted', key: 'contact', value: 'contacted', n: counted.filter((c) => now(c.id).contact !== 'none').length },
     { label: 'Replied', key: 'contact', value: 'replied', n: counted.filter((c) => now(c.id).contact === 'replied').length },
@@ -56,7 +57,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
       const { contact, sponsor } = now(c.id);
       if (q && !fold(c.name).includes(fold(q))) return false;
       if (fContact === 'contacted' ? contact === 'none' : fContact && contact !== fContact) return false;
-      if (fContact === 'none' && c.status === 'discovered' && !h.has(c.id)) return false; // same rule as the count
+      if (fContact === 'none' && unreviewed(c)) return false; // same rule as the count
       if (fSponsor && sponsor !== fSponsor) return false;
       if (fPipe && c.status !== fPipe) return false;
       if (fOwner === 'me' ? c.owner !== me.email : fOwner === 'none' && c.owner) return false;
@@ -79,8 +80,8 @@ export default async function Companies({ searchParams }: { searchParams: Promis
     : group === 'contact'
       ? [
           // Same rule as the Not contacted count: a discovered lead with no history hasn't been dealt with yet.
-          ...CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k && (k !== 'none' || c.status !== 'discovered' || h.has(c.id))) })),
-          { title: 'Discovered, not reviewed yet', rows: rows.filter((c) => c.status === 'discovered' && !h.has(c.id)) },
+          ...CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k && (k !== 'none' || !unreviewed(c))) })),
+          { title: 'Discovered, not reviewed yet', rows: rows.filter(unreviewed) },
         ]
     : [{ title: '', rows }];
 

@@ -56,7 +56,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     if (now.sponsor === 'declined') return `Declined in ${season}. Back in play next season.`;
     if (now.contact !== 'none') return `Already ${now.contact === 'replied' ? 'replied to' : 'contacted'} in ${season}.`;
     // Same refusal as the draft stage: renewals aren't designed yet (open question 8).
-    if ([...(h.get(id)?.values() ?? [])].some((c) => c.contact !== 'none')) return 'Contacted in an earlier season. Renewal emails aren’t designed yet: write this one by hand.';
+    if (latestContact(h, id) !== 'none') return 'Contacted in an earlier season. Renewal emails aren’t designed yet: write this one by hand.';
     return null;
   };
   const stage = (l: (typeof visible)[number]): Stage => {
@@ -219,7 +219,7 @@ function Detail({
           <details className="border-t border-zinc-100 pt-2.5" open={!l.contactEmail}>
             <summary className="cursor-pointer text-[13px] font-semibold text-tiger">{l.contactEmail ? 'Change contact by hand' : 'Enter contact by hand'}</summary>
             <div className="pt-3">
-              <ContactForm leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail }} />
+              <ContactForm key={`${l.contactEmail}-${l.huntedAt}`} leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail, confidence: l.contactConfidence }} />
             </div>
           </details>
         ) : (

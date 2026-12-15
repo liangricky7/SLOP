@@ -73,7 +73,7 @@ export function parse(url: string, html: string): Page {
   $('script, style, noscript, svg, template').remove();
   // .text() glues neighbouring elements together ("info@acme.com<br>Baton" -> "info@acme.combaton"): space them first.
   $('br').replaceWith(' ');
-  $('body *').before(' ').after(' '); // inline tags too: "<b>Email:</b>info@acme.com<b>Phone</b>" must not read "info@acme.comphone"
+  $('body *').prepend(' ').append(' '); // linear, unlike before/after; inline tags too: "<b>Email:</b>info@acme.com<b>Phone</b>" must not read "info@acme.comphone"
 
   const links = $('a[href]')
     .map((_, a) => {

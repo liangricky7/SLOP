@@ -1,6 +1,6 @@
 import { createServerClient, type CookieMethodsServer } from '@supabase/ssr';
 import type { User } from '@supabase/supabase-js';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
 
 /**
@@ -18,6 +18,8 @@ const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
 /** False until the Supabase Auth env is filled in; until then the stand-in below runs. */
 export const signInReady = Boolean(SUPABASE_URL && SUPABASE_KEY);
+
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const members = () =>
   (process.env.ALLOWED_EMAILS ?? '')
@@ -55,7 +57,8 @@ export async function currentMember(): Promise<Member | null> {
     // ponytail: stand-in until the Supabase Auth env is set: the first ALLOWED_EMAILS entry is "you",
     // one person per server. refreshSession refuses non-local hosts, so a DNS-rebinding page can't be "you".
     const email = members()[0];
-    return email ? { email, name: email.split('@')[0] } : null;
+    // Again here, not only in the proxy: its matcher skips paths with a dot.
+    return email && LOCAL_HOST.test((await headers()).get('host') ?? '') ? { email, name: email.split('@')[0] } : null;
   }
   // getUser() checks the token with Supabase; never trust the cookie alone.
   const { data } = await (await fromCookies()).auth.getUser();
@@ -93,8 +96,7 @@ export async function refreshSession(request: NextRequest): Promise<NextResponse
   let response = NextResponse.next({ request });
   if (!signInReady) {
     // The stand-in trusts whoever asks, so only this machine may ask (blocks DNS rebinding: evil.test → 127.0.0.1).
-    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.get('host') ?? '');
-    return local ? response : new NextResponse('SLOP answers only on localhost until Google sign-in is set up.', { status: 403 });
+    return LOCAL_HOST.test(request.headers.get('host') ?? '') ? response : new NextResponse('SLOP answers only on localhost until Google sign-in is set up.', { status: 403 });
   }
   await supabase({
     getAll: () => request.cookies.getAll(),

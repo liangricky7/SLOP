@@ -1,3 +1,4 @@
+import { parseArgs } from 'node:util';
 import { db } from '@/db';
 import { identityOf, normalizeCompany, normalizeDomain, sameCompany, type CompanyIdentity } from '@/db/normalize';
 import { leads } from '@/db/schema';
@@ -69,8 +70,7 @@ export async function nameWebHits(hits: Hit[], askModel = ask): Promise<Hit[]> {
 }
 
 async function main() {
-  const at = process.argv.findIndex((a) => a === '--count' || a.startsWith('--count='));
-  const want = at < 0 ? 20 : Number(process.argv[at].split('=')[1] ?? process.argv[at + 1]);
+  const want = Number(parseArgs({ options: { count: { type: 'string', default: '20' } } }).values.count);
   if (!Number.isInteger(want) || want < 1) throw new Error('--count must be a positive whole number.');
   const n = Math.max(4, Math.ceil(want / 4));
   const { queries } = await ask<{ queries: Planned[] }>({

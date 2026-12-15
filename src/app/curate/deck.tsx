@@ -245,7 +245,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
                   <span className={`${stamp} absolute left-0 -rotate-6 border-red-700 text-red-700`} style={{ opacity: pR }}>Reject</span>
                   <span className={`${stamp} rotate-6 border-tiger text-tiger`} style={{ opacity: pA }}>Accept</span>
                 </div>
-                <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5 overflow-hidden break-words">
+                <div className="flex min-h-0 flex-1 flex-col justify-center-safe gap-2.5 overflow-hidden break-words">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
                     <h2 className="text-[26px] font-bold">{lead.name}</h2>
                     {lead.category && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-700">{lead.category}</span>}

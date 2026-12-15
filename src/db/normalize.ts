@@ -5,11 +5,11 @@
  */
 
 /** Lowercase, accents folded, `&` → `and`, punctuation stripped, trailing Inc/LLC/Co/Corp/Ltd (and `& Co`) dropped. */
+/** Accents folded, lowercased: "Café" → "cafe". */
+export const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+
 export function normalizeCompany(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
+  return fold(name)
     .replace(/&/g, ' and ')
     .replace(/['’.]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -24,7 +24,7 @@ const NOT_A_COMPANY_SITE = new Set([
   'linktr.ee', 'yellowpages.com', 'bbb.org', 'nextdoor.com', 'etsy.com', 'youtube.com', 'tiktok.com',
 ]);
 // Free site builders: the company is the subdomain (acme.wixsite.com), not the builder.
-const SITE_BUILDER = /^(wixsite\.com|business\.site|myshopify\.com|github\.io|blogspot\.com|squarespace\.com|wordpress\.com|weebly\.com|godaddysites\.com|square\.site)$/;
+export const SITE_BUILDER = /^(wixsite\.com|business\.site|myshopify\.com|github\.io|blogspot\.com|squarespace\.com|wordpress\.com|weebly\.com|godaddysites\.com|square\.site)$/;
 
 /**
  * The registrable domain (`locations.acme.com` → `acme.com`, `acme.co.uk` stays), or null

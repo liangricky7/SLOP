@@ -25,6 +25,8 @@ const copiedUnresolved = () => db.select({ id: emails.leadId }).from(emails).whe
 export async function takeOver(leadId: string, seenOwner: string | null): Promise<Result> {
   const me = await guard();
   const rows = await db.transaction(async (tx) => {
+    // Lock the lead first (markCopied does too), so a copy can't land between the checks and the delete below.
+    await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).for('update');
     const taken = await tx
       .update(leads)
       .set({ ownerEmail: me.email })
@@ -38,8 +40,9 @@ export async function takeOver(leadId: string, seenOwner: string | null): Promis
       )
       .returning({ hunted: leads.huntedAt });
     // The previous owner's uncopied draft is signed by them and was approved by them: it goes, so yours passes gate 2 yourself.
-    if (taken.length) await tx.delete(emails).where(and(eq(emails.leadId, leadId), inArray(emails.status, ['drafted', 'approved']), isNull(emails.copiedAt)));
-    return taken;
+    if (!taken.length) return [];
+    const dropped = await tx.delete(emails).where(and(eq(emails.leadId, leadId), inArray(emails.status, ['drafted', 'approved']), isNull(emails.copiedAt))).returning({ id: emails.id });
+    return taken.map((t) => ({ ...t, dropped: dropped.length }));
   });
   if (!rows.length) {
     const [copied] = await db.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), eq(emails.status, 'approved'), isNotNull(emails.copiedAt)));
@@ -48,7 +51,7 @@ export async function takeOver(leadId: string, seenOwner: string | null): Promis
     return { ok: false, message: now?.status !== 'accepted' ? 'This lead is no longer accepted.' : `Already taken by ${now.owner ?? 'nobody'}. Refresh to see it.` };
   }
   if (!rows[0].hunted) huntLater(leadId); // how imported leads, which skip Curate, get hunted
-  return done(`${seenOwner ? `Took over from ${seenOwner}; their unsent draft was deleted. It's yours now.` : "It's yours now."}${rows[0].hunted ? '' : ' Looking for a contact on their site.'}`);
+  return done(`${seenOwner ? `Took over from ${seenOwner}.${rows[0].dropped ? ' Their unsent draft was deleted.' : ''} It's yours now.` : "It's yours now."}${rows[0].hunted ? '' : ' Looking for a contact on their site.'}`);
 }
 
 /** Send an accepted lead to the graveyard. Only its owner, or anyone while it's unowned. */
@@ -56,7 +59,7 @@ export async function rejectLead(leadId: string): Promise<Result> {
   const me = await guard();
   const rows = await db
     .update(leads)
-    .set({ status: 'rejected', rejectedAt: new Date(), rejectedBy: me.email })
+    .set({ status: 'rejected', rejectedAt: sql`now()`, rejectedBy: me.email }) // the DB clock, same as UNDO_WINDOW
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), or(isNull(leads.ownerEmail), eq(leads.ownerEmail, me.email)), notInArray(leads.id, copiedUnresolved())))
     .returning({ id: leads.id });
   return rows.length
@@ -125,16 +128,18 @@ export async function approveDraft(emailId: string, subject: string, body: strin
   return rows.length ? done('Approved. Copy email is unlocked.') : { ok: false, message: 'Not approved: the draft changed or isn’t yours.' };
 }
 
-// ponytail: takeOver and markCopied each check the other table without a row lock, so a
-// millisecond-wide race remains; lock the lead row (FOR UPDATE) if two members ever hit it.
 /** Records the copy and returns the approved text, so a stale tab can't copy words nobody approved. */
 export async function markCopied(emailId: string): Promise<Result & { text?: string }> {
   const me = await guard();
-  const rows = await db
-    .update(emails)
-    .set({ copiedAt: sql`coalesce(${emails.copiedAt}, now())` }) // first copy is the metric; never moved
-    .where(and(eq(emails.id, emailId), eq(emails.status, 'approved'), mine(me.email)))
-    .returning({ subject: emails.subject, body: emails.body });
+  const rows = await db.transaction(async (tx) => {
+    // Same lead-row lock as takeOver: one of the two waits for the other, then sees its result.
+    await tx.select({ id: leads.id }).from(leads).where(inArray(leads.id, tx.select({ id: emails.leadId }).from(emails).where(eq(emails.id, emailId)))).for('update');
+    return tx
+      .update(emails)
+      .set({ copiedAt: sql`coalesce(${emails.copiedAt}, now())` }) // first copy is the metric; never moved
+      .where(and(eq(emails.id, emailId), eq(emails.status, 'approved'), mine(me.email)))
+      .returning({ subject: emails.subject, body: emails.body });
+  });
   if (!rows.length) return { ok: false, message: 'Copy not recorded: the draft changed.' };
   return { ...done('Copied. Paste it into Gmail, send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
 }
