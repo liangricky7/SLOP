@@ -9,7 +9,7 @@ import { hunt } from '@/pipeline/hunt';
 export function huntLater(leadId: string) {
   after(async () => {
     try {
-      console.log(`hunt ${leadId}: ${await hunt(leadId)}`);
+      console.log(`hunt ${leadId}: ${(await hunt(leadId)).message}`);
     } catch (e) {
       console.error(`hunt ${leadId} failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }

@@ -12,29 +12,26 @@ Notes for the model: this file describes the team that is asking for sponsorship
 ## Who we are (facts)
 
 - Name: LSU TigerRacing, Louisiana State University's Formula SAE team.
-- Competition: Formula SAE **Electric** — students design, build and race an electric formula-style race car every year and compete against university teams from around the world.
+- Competition: Formula SAE **Electric** — university students design, build and race an electric formula-style race car every year.
 - History: more than 12 years of competing in Formula SAE.
 - Standing: LSU's premier student engineering team.
 - Tax status: a 501(c)(3) organization, so donations are tax-deductible.
-- Location: Baton Rouge, Louisiana.
+- Location: LSU, Baton Rouge, Louisiana.
 - Roster and subteams: TODO (from the packet).
 - Milestones and results: TODO (from the packet).
 
 ## What a sponsor gets
 
-- Their logo and name on the car, team apparel and the team's channels; size depends on the tier. TODO: confirm and list exact placements per tier from the packet.
-- Access to motivated engineering students for internships and hiring.
-- A tax-deductible gift to a 501(c)(3).
-- Sponsor tiers and what each costs: TODO (from the packet).
-- In-kind support (parts, materials, machining, software licences) counts as sponsorship.
+- Support is tax-deductible: the team is a 501(c)(3).
+- Everything else — logo placements, tiers and prices, recruiting access, events: TODO (from the packet).
 
 ## Our story (for emails)
 
-Every year a group of LSU students takes an electric race car from a blank page to a finished, competition-ready machine: designing it, building it, testing it and racing it against the best engineering schools in the world. Sponsors make that possible, and the students who do this work go on to become the engineers sponsors want to hire.
+Every year a group of LSU students takes an electric race car from a blank page to a finished, competition-ready machine: designing it, building it, testing it and racing it. Sponsors make that possible.
 
 ## What we usually ask for
 
-Money, parts and materials, manufacturing help (machining, fabrication, printing) and software. The workbook's "Value" column holds the specific ask for each company; when it is present, it is the best guide to what to ask that company for.
+TODO (from the packet and the team): money, parts and materials, manufacturing help or software? The workbook's "Value" column holds the specific ask for each company; when it is present, it is the best guide to what to ask that company for.
 
 ## Who we look for (discovery buckets)
 
