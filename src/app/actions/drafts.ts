@@ -1,17 +1,14 @@
 'use server';
 
-import { and, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { CONFIDENCE, emails, leads } from '@/db/schema';
 import { currentSeason, seasonOf } from '@/db/season';
-import { guard } from '../guard';
+import { guard, UNDO_WINDOW } from '../guard';
 import type { Result } from './companies';
 
 // Every write here is conditional on the state the member saw. Zero rows = someone got there first: say so, never overwrite.
-
-/** A rejection can be undone only by whoever made it, and only this long after. */
-export const UNDO_WINDOW = sql`now() - interval '10 minutes'`;
 
 const done = (message: string): Result => {
   revalidatePath('/', 'layout');
