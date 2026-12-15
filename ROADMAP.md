@@ -27,17 +27,13 @@ Each version below lists: the **steps** in build order (each one small enough to
 
 **Usable for:** the team's shared history. Everyone signs in, sees all 336 companies with their 2026-27 status, filters "who have we contacted", "who sponsors", and marks sponsor status as deals happen. Replaces scrolling the spreadsheet.
 
-**Decide first:**
-- Season start month (Q8 — assumed August 1).
-- Whether a sheet `Rejected` is permanent (Q10). It decides the import mapping.
-
 **Steps:**
 1. **Scaffold.** Next.js App Router + Tailwind + shadcn, pinned in `package.json`. The existing key gate files from `src/` move in and render. *Done: `npm run dev` shows the key gate.*
 2. **Supabase project + connection.** Create the project. `DATABASE_URL` goes in `.env.local`. Write `src/db/index.ts` as the only connection owner. *Done: a one-line script reads `select 1` through it.*
 3. **Schema.** Write `src/db/schema.ts` with `leads`, `emails` and `sponsorships`, then `npx drizzle-kit push`. Enable RLS with no policies on all three. *Done: the tables exist, and Supabase's public API returns nothing for them.*
 4. **Identity keys.** Write `normalizeCompany()`, `normalizeDomain()` and `seasonOf()` in `src/db/`. *Done: their checks pass.*
 5. **Dev sign-in.** Write `src/lib/auth.ts` (Supabase Auth + Google, `ALLOWED_EMAILS`) and the callback route. The root layout checks key, then member. *Done: an allowed email gets in; any other email is refused with a clear message.*
-6. **Import.** Write `src/pipeline/import-sheet.ts` to read the workbook read-only, map statuses per the spec table, and write leads, history emails and 2026-27 sponsorships. Re-running it must not duplicate anything. *Done: 336 leads, ~156 sent history emails, 8 sponsors, 8 declined, and a second run changes nothing.*
+6. **Import.** Write `src/pipeline/import-sheet.ts` to read the workbook read-only, map statuses per the spec table, and write leads, history emails and 2026-27 sponsorships. Re-running it must not duplicate anything. *Done: 336 leads (none rejected — the sheet's `Rejected` companies land accepted with a 2026-27 `declined`), ~156 sent history emails, 8 sponsors, 8 declined, and a second run changes nothing.*
 7. **`/companies`.** Build the season picker, summary counts as filters, the table with a column per season, filters, sort and group-by, and inline sponsor-status edits that record who changed them. *Done: two members, signed in at the same time, see each other's sponsor edits after a refresh.*
 
 **Checks:**
@@ -66,7 +62,7 @@ Each version below lists: the **steps** in build order (each one small enough to
 3. **Renderer port.** Write `src/lib/render.ts` with the cheap adapter only: fetch + Cheerio, honest user agent, rate limit. *Done: it returns text and links for a real company site, and fails cleanly on a dead one.*
 4. **Hunt.** Write `src/pipeline/hunt.ts` with ladder rungs 0–3. It re-reads status before each expensive step, sets `huntedAt`, and labels confidence honestly. *Done: run on 10 imported leads, every one ends `found`, `guessed` or Dead End, and none is labelled better than its evidence.*
 5. **Ownership.** Add the **Take over** action: conditional update, record the owner, start the hunt. *Done: two members clicking Take over on the same lead leaves one owner, and the other is told who got it.*
-6. **Draft.** Write `src/pipeline/draft.ts`. It picks the template by `knowsFsae`, branches on `contactMethod`, takes the hook only from retrieved facts, and refuses companies already contacted this season or sponsoring this season. *Done: refusals happen for the 148 `Reaching out` and 8 sponsor rows; drafts for the others cite a real fact or use generic framing.*
+6. **Draft.** Write `src/pipeline/draft.ts`. It picks the template by `knowsFsae`, branches on `contactMethod`, takes the hook only from retrieved facts, and refuses companies already contacted this season or sponsoring this season. *Done: refusals happen for the 148 `Reaching out` rows, the 8 sponsors and the 8 declined; drafts for the others cite a real fact or use generic framing.*
 7. **`/drafts`.** Build My leads / Everyone, confidence badges, Dead Ends with manual contact entry, season history, the editor, Approve → Copy → Mark sent, the Unresolved queue, Kill draft and Reject lead. *Done: one lead goes from Take over to marked sent with no step skipped, and `/companies` shows it as Contacted.*
 
 **Checks:**
@@ -118,7 +114,7 @@ Each version below lists: the **steps** in build order (each one small enough to
 **Usable for:** running a whole campaign as a team. Spending is visible and capped, mistakes are recoverable, and next season's renewals don't go out as cold emails.
 
 **Decide first:**
-- The renewal template (Q9).
+- The renewal template (Q8).
 - Whether to detect relevance scores bunching up (Q6) — look at real v0.3 scores first.
 
 **Steps** (pick from this list by what v0.2–v0.3 use showed; each is small):
@@ -138,8 +134,8 @@ Each version below lists: the **steps** in build order (each one small enough to
 **Usable for:** becoming part of the TigerRacing system instead of a separate app.
 
 **Decide first:**
-- What identity the host system provides (Q12).
-- Where it runs, and so how the Anthropic key is held (Q11).
+- What identity the host system provides (Q10).
+- Where it runs, and so how the Anthropic key is held (Q9).
 
 **Steps:**
 1. Replace `src/lib/auth.ts` with the host system's identity. Delete the dev sign-in route and `ALLOWED_EMAILS`. *Done: no other file changed.*
