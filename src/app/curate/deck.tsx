@@ -17,7 +17,7 @@ type Lead = {
   basis: 'fetched' | 'metadata' | null;
   source: string;
 };
-type Done = { lead: Lead; idx: number; kind: Decision; at: number };
+type Done = { lead: Lead; idx: number; kind: Decision; at: number; saving: boolean };
 
 const VERB: Record<Decision, string> = { accept: 'Accepted', fsae: 'Accepted (knows FSAE)', reject: 'Rejected' };
 const kbd = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-b-2 border-line bg-white px-1 text-[11px] font-semibold text-ink';
@@ -62,11 +62,14 @@ export function Deck({ initial }: { initial: Lead[] }) {
     setQueue((q) => q.filter((x) => x.id !== l.id));
     setCur((c) => Math.max(0, Math.min(idx < c ? c - 1 : c, queue.length - 2)));
     setToast(`${VERB[kind]} ${l.name}.${kind === 'reject' ? ' It won’t come back.' : ' It’s in Accepted leads.'}`);
+    // Listed as decided at once; Undo waits until the server has saved it.
+    setDone((d) => [{ lead: l, idx, kind, at: Date.now(), saving: true }, ...d]);
     const r = await attempt(decide(l.id, kind));
     if (r.ok) {
       fails.current = [];
-      return setDone((d) => [{ lead: l, idx, kind, at: Date.now() }, ...d]);
+      return setDone((d) => d.map((x) => (x.lead.id === l.id ? { ...x, saving: false } : x)));
     }
+    setDone((d) => d.filter((x) => x.lead.id !== l.id));
     // Someone else decided it: leave it gone and say who. Anything else: put it back, without moving
     // the cursor onto it (the next keystroke is meant for the lead on screen now).
     if (!/^Already/.test(r.message)) {
@@ -101,7 +104,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
       arrowdown: () => move(1),
       k: () => move(-1),
       arrowup: () => move(-1),
-      u: () => !undoing && done[0] && undo(done[0]),
+      u: () => !undoing && done[0] && !done[0].saving && undo(done[0]),
       o: () => {
         const l = queue[cur];
         if (!l) return;
@@ -219,8 +222,8 @@ export function Deck({ initial }: { initial: Lead[] }) {
                   <span className="block font-semibold">{d.lead.name}</span>
                   <span className={`text-[13px] ${d.kind === 'reject' ? 'text-red-800' : 'text-tiger'}`}>{VERB[d.kind]}</span>
                 </span>
-                <button onClick={() => undo(d)} disabled={!!undoing} aria-busy={undoing === d.lead.id} className={`${secondary} h-7 shrink-0 px-2 text-[13px]`}>
-                  {undoing === d.lead.id ? 'Undoing…' : 'Undo'}
+                <button onClick={() => undo(d)} disabled={!!undoing || d.saving} aria-busy={undoing === d.lead.id || d.saving} className={`${secondary} h-7 shrink-0 px-2 text-[13px]`}>
+                  {d.saving ? 'Saving…' : undoing === d.lead.id ? 'Undoing…' : 'Undo'}
                 </button>
               </div>
             ))}
