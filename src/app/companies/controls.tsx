@@ -3,7 +3,7 @@
 import Form from 'next/form';
 import { useState, useTransition } from 'react';
 import { setSponsor } from '../actions/companies';
-import { SPONSOR_LABEL, type Sponsor } from '../ui';
+import { attempt, SPONSOR_LABEL, type Sponsor } from '../ui';
 
 /** A GET form that applies each select as soon as it changes; the search box applies on Enter. */
 export function FilterForm({ children }: { children: React.ReactNode }) {
@@ -30,7 +30,7 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
         disabled={pending}
         onChange={(e) => {
           const v = e.target.value;
-          start(async () => setMsg((await setSponsor(leadId, season, v)).message));
+          start(async () => setMsg((await attempt(setSponsor(leadId, season, v))).message));
         }}
         className="h-7 rounded-md border border-zinc-300 bg-white px-1.5 text-xs"
       >
