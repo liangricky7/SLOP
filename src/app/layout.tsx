@@ -68,10 +68,10 @@ async function Shell({ children }: { children: React.ReactNode }) {
         <div className="px-2.5 pb-6">
           <Mark />
         </div>
-        <p className="px-2.5 pb-1.5 text-[13px] font-semibold text-muted">Outreach, in order</p>
+        <p className="px-2.5 pb-1.5 text-[13px] font-semibold text-muted">Outreach</p>
         <div className="flex flex-col gap-0.5">
-          <NavLink href="/curate" step={1} label="Review new" hint="Keep or drop companies we found" count={n.curate} />
-          <NavLink href="/drafts" step={2} label="Outreach" hint="Your leads: contact, email, send" count={n.mine} />
+          <NavLink href="/curate" step={1} label="Search" hint="Find companies, accept or reject them" count={n.curate} />
+          <NavLink href="/drafts" step={2} label="Accepted leads" hint="Find a contact, draft, approve, send" count={n.mine} />
         </div>
         <p className="px-2.5 pb-1.5 pt-6 text-[13px] font-semibold text-muted">Records</p>
         <NavLink href="/companies" label="Companies" hint="Who was emailed and who sponsors, by season" />

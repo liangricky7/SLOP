@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { decide, undoDecision, type Decision } from '../actions/curate';
 import { attempt, danger, primary, secondary, Site, UNDO_MS } from '../ui';
+import { SearchButton } from './search-button';
 
 type Lead = {
   id: string;
@@ -43,14 +44,24 @@ export function Deck({ initial }: { initial: Lead[] }) {
     return () => clearInterval(t);
   }, []);
 
+  // A search (or another member) adds leads on the server: merge in new ones, never ones decided here.
+  const gone = useRef(new Set<string>());
+  useEffect(() => {
+    setQueue((q) => {
+      const add = initial.filter((l) => !gone.current.has(l.id) && !q.some((x) => x.id === l.id));
+      return add.length ? [...q, ...add].sort((a, b) => b.relevance - a.relevance) : q;
+    });
+  }, [initial]);
+
   const fails = useRef<string[]>([]); // every unsaved lead since the last save, not just the latest
 
   async function commit(kind: Decision, idx = cur) {
     const l = queue[idx];
     if (!l) return;
+    gone.current.add(l.id);
     setQueue((q) => q.filter((x) => x.id !== l.id));
     setCur((c) => Math.max(0, Math.min(idx < c ? c - 1 : c, queue.length - 2)));
-    setToast(`${VERB[kind]} ${l.name}.${kind === 'reject' ? ' It won’t come back.' : ' It’s in your Outreach list.'}`);
+    setToast(`${VERB[kind]} ${l.name}.${kind === 'reject' ? ' It won’t come back.' : ' It’s in Accepted leads.'}`);
     const r = await attempt(decide(l.id, kind));
     if (r.ok) {
       fails.current = [];
@@ -116,13 +127,17 @@ export function Deck({ initial }: { initial: Lead[] }) {
   return (
     <main className="flex flex-col gap-5 px-8 py-7">
       <header className="flex max-w-[72ch] flex-col gap-1.5">
-        <h1 className="text-2xl font-bold">Review new companies</h1>
+        <h1 className="text-2xl font-bold">Search</h1>
         <p className="text-muted">
-          SLOP found these and scored how well each fits as a sponsor, best first. <strong className="font-semibold text-ink">Accept</strong> the ones worth
-          emailing: they become your leads in Outreach. <strong className="font-semibold text-ink">Reject</strong> the rest; rejected companies never come back.
+          Search for new companies, then decide on each. SLOP scored them how well each fits as a sponsor, best first. <strong className="font-semibold text-ink">Accept</strong> the ones worth
+          emailing: they become your leads in Accepted leads. <strong className="font-semibold text-ink">Reject</strong> the rest; rejected companies never come back.
           Pick <strong className="font-semibold text-ink">Accept, knows FSAE</strong> when the company already backs Formula SAE teams, so the email skips explaining it.
         </p>
       </header>
+
+      <div className="max-w-[72ch]">
+        <SearchButton />
+      </div>
 
       {queue.length > 0 && (
         <div role="note" aria-label="Keyboard shortcuts" className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted">
@@ -142,17 +157,14 @@ export function Deck({ initial }: { initial: Lead[] }) {
       <div className="flex flex-wrap items-start gap-6">
         {queue.length === 0 ? (
           <div className="flex max-w-[72ch] flex-1 flex-col items-start gap-2.5 rounded-lg border border-line bg-white px-7 py-8">
-            <h2 className="text-lg font-semibold">Nothing left to review</h2>
+            <h2 className="text-lg font-semibold">Nothing left to decide</h2>
             <p className="text-muted">
-              Your accepted companies are waiting in{' '}
+              Press <strong className="font-semibold text-ink">Search for companies</strong> above to find more. Your accepted companies are waiting in{' '}
               <Link href="/drafts" className="font-semibold text-tiger hover:underline">
-                Outreach
+                Accepted leads
               </Link>
-              . To find more companies, run these in a terminal, one after the other:
+              .
             </p>
-            <code className="rounded-md bg-paper px-2.5 py-2 font-mono text-[13px]">npm run discover -- --count 20</code>
-            <code className="rounded-md bg-paper px-2.5 py-2 font-mono text-[13px]">npm run preview</code>
-            <p className="text-[13px] text-muted">Each asks for the API key. Discover also needs GOOGLE_PLACES_API_KEY and TAVILY_API_KEY in .env.local.</p>
           </div>
         ) : (
           <div role="list" aria-label={`${queue.length} companies to review`} className="min-w-[min(100%,40rem)] flex-[3] overflow-hidden rounded-lg border border-line bg-white">

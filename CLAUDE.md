@@ -33,7 +33,7 @@ discover ─────┴─► preview ─► [MEMBER: Curate] ─► hunt �
 **Pipes-and-filters over a durable store.** The lead row *is* the pipe; `leads.status` is the program counter. Each stage selects leads by state, does its work, writes **only its own fields**. **No stage imports another stage.** Stages never advance `status` — only the two insert paths and members' actions write it.
 
 How stages run, split by cardinality:
-- **Batch stages** (`import-sheet`, `discover`, `preview`) — terminal scripts: `npx tsx --env-file=.env.local src/pipeline/<x>.ts`. Each calls `boot()` first.
+- **Batch stages** (`import-sheet`, `discover`, `preview`) — terminal scripts: `npx tsx --env-file=.env.local src/pipeline/<x>.ts`. Each calls `boot()` first. `discover` + `preview` also run from the **Search for companies** button on `/curate` (server action `search`, the server's key, one search at a time per server).
 - **Per-lead stages** (`hunt`, `draft`) — triggered by server actions in the UI, using the key held by the Next server.
 
 The Next server and tsx scripts are separate processes on one Postgres database (Supabase); they cooperate only through the database.

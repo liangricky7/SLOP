@@ -227,7 +227,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
 
       {all.length === 0 ? (
         <Empty>
-          No companies yet. Find some in a terminal with <code className="rounded bg-line px-1.5 py-0.5">npm run discover</code> (the workbook import isn&apos;t merged yet).
+          No companies yet. Find some on the Search page (the workbook import isn&apos;t merged yet).
         </Empty>
       ) : rows.length === 0 ? (
         <Empty>
@@ -268,7 +268,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
                       <tr key={c.id} className="hover:bg-paper">
                         <th scope="row" className="border-b border-line px-3 py-2.5 text-left align-top font-normal">
                           {c.status === 'accepted' ? (
-                            <Link href={`/drafts?view=all&lead=${c.id}`} className="block font-semibold hover:text-tiger hover:underline" title="Open in Outreach">
+                            <Link href={`/drafts?view=all&lead=${c.id}`} className="block font-semibold hover:text-tiger hover:underline" title="Open in Accepted leads">
                               {c.name}
                             </Link>
                           ) : (

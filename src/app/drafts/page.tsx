@@ -100,7 +100,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     <div className="flex min-h-screen [&:has([data-pending])_main]:pointer-events-none [&:has([data-pending])_main]:opacity-40">
       <section aria-label="Your leads" className="sticky top-0 flex h-screen w-80 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-white px-3 py-6">
         <div className="flex flex-col gap-3 px-2">
-          <h1 className="text-2xl font-bold">Outreach</h1>
+          <h1 className="text-2xl font-bold">Accepted leads</h1>
           <p className="-mt-2 text-[14px] text-muted">Companies the team accepted, grouped by what each needs next. Top of the list first.</p>
           <div role="group" aria-label="Whose leads" className="grid grid-cols-2 rounded-md border border-line bg-paper p-0.5 text-[13px] font-semibold">
             {[['', 'Mine + unclaimed'], ['all', 'Everyone’s']].map(([v, t]) => (
@@ -115,7 +115,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
           <p className="px-2 text-muted">
             No leads yet. Accept some in{' '}
             <Link href="/curate" className="font-semibold text-tiger hover:underline">
-              Review new
+              Search
             </Link>
             .
           </p>

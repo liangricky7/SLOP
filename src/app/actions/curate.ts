@@ -7,6 +7,8 @@ import { emails, leads } from '@/db/schema';
 import type { Result } from './companies';
 import { guard, UNDO_WINDOW } from '../guard';
 import { huntLater } from '../hunt-later';
+import { discover } from '@/pipeline/discover';
+import { previewNew } from '@/pipeline/preview';
 
 export type Decision = 'accept' | 'fsae' | 'reject';
 
@@ -53,4 +55,29 @@ export async function undoDecision(leadId: string, kind: Decision): Promise<Resu
   if (!rows.length) return { ok: false, message: 'Can’t undo: over 10 minutes passed, it has a draft now, or the lead changed since.' };
   revalidatePath('/', 'layout');
   return { ok: true, message: 'Undone.' };
+}
+
+// globalThis, not a module variable: survives dev hot reloads, like the key.
+const g = globalThis as { slopSearching?: string };
+
+/**
+ * The Search button: discover, then preview what it found, in this server process with the held key.
+ * The click waits for it (a minute or two). One search at a time per server: de-dup reads one snapshot,
+ * so two at once could insert the same company twice.
+ */
+export async function search(count: number): Promise<Result> {
+  const me = await guard();
+  if (g.slopSearching) return { ok: false, message: `${g.slopSearching} is already running a search. Wait for it to finish.` };
+  g.slopSearching = me.email;
+  try {
+    const found = await discover(count);
+    const scored = await previewNew();
+    revalidatePath('/', 'layout');
+    return { ok: found.inserted > 0, message: `${found.summary} ${scored}` };
+  } catch (e) {
+    const why = (e as { status?: number }).status === 401 ? 'the API key was refused. Lock SLOP and enter the key again.' : e instanceof Error ? e.message : 'unknown error.';
+    return { ok: false, message: `Search stopped: ${why} Anything found before that is kept.` };
+  } finally {
+    g.slopSearching = undefined;
+  }
 }

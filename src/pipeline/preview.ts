@@ -55,9 +55,10 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain
   };
 }
 
-async function main() {
+/** Score every discovered lead that has no preview yet. Shared by the terminal script and the Search button. */
+export async function previewNew(log: (line: string) => void = console.log): Promise<string> {
   const todo = await db.select().from(leads).where(and(eq(leads.status, 'discovered'), isNull(leads.relevance))).orderBy(asc(leads.discoveredAt));
-  if (!todo.length) return console.log('Nothing to preview. Run discover first.');
+  if (!todo.length) return 'Nothing to preview.';
   let done = 0;
   for (const lead of todo) {
     try {
@@ -65,13 +66,17 @@ async function main() {
       // Sole writer of these fields; conditional so a re-run or a decided lead is left alone.
       await db.update(leads).set(p).where(and(eq(leads.id, lead.id), eq(leads.status, 'discovered'), isNull(leads.relevance)));
       done++;
-      console.log(`  ${p.relevance.toFixed(2)} ${lead.companyName}${p.previewBasis === 'metadata' ? ' (site not read)' : ''}`);
+      log(`  ${p.relevance.toFixed(2)} ${lead.companyName}${p.previewBasis === 'metadata' ? ' (site not read)' : ''}`);
     } catch (e) {
       // Partial failure stays consistent: what finished is committed; this lead waits for the next run.
-      console.warn(`  skipped ${lead.companyName}: ${e instanceof Error ? e.message : 'preview failed'}`);
+      log(`  skipped ${lead.companyName}: ${e instanceof Error ? e.message : 'preview failed'}`);
     }
   }
-  console.log(`\nPreviewed ${done} of ${todo.length}. They're waiting in /curate.`);
+  return `Scored ${done} of ${todo.length}.`;
+}
+
+async function main() {
+  console.log(`\n${await previewNew()} They're waiting in Search.`);
 }
 
 if (process.argv[1]?.endsWith('preview.ts')) run(main);

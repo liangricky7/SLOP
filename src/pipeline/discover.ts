@@ -69,9 +69,9 @@ export async function nameWebHits(hits: Hit[], askModel = ask): Promise<Hit[]> {
   });
 }
 
-async function main() {
-  const want = Number(parseArgs({ options: { count: { type: 'string', default: '20' } } }).values.count);
-  if (!Number.isInteger(want) || want < 1) throw new Error('--count must be a positive whole number.');
+/** Find up to `want` new companies. Shared by the terminal script and the Search button; returns the one-line summary. */
+export async function discover(want: number, log: (line: string) => void = console.log): Promise<{ inserted: number; summary: string }> {
+  if (!Number.isInteger(want) || want < 1) throw new Error('The count must be a positive whole number.');
   const n = Math.max(4, Math.ceil(want / 4));
   const { queries } = await ask<{ queries: Planned[] }>({
     task: PLAN(n),
@@ -90,7 +90,7 @@ async function main() {
       hits = q.source === 'places' ? await places(q.query) : await nameWebHits(await web(q.query));
     } catch (e) {
       tally.failedQueries++;
-      console.warn(`  skipped "${q.query}": ${e instanceof Error ? e.message : 'search failed'}`);
+      log(`  skipped "${q.query}": ${e instanceof Error ? e.message : 'search failed'}`);
       continue;
     }
     for (const h of hits) {
@@ -114,7 +114,7 @@ async function main() {
       const why = excluded({ name: h.name, domain: id.domain, website: h.website, types: h.types });
       if (why) {
         tally.excluded++;
-        console.log(`  excluded ${h.name}: ${why}`);
+        log(`  excluded ${h.name}: ${why}`);
         continue;
       }
       // ponytail: de-dup reads one snapshot at start; two discover runs at once could both insert a company. Run one at a time.
@@ -129,19 +129,23 @@ async function main() {
         });
       } catch (e) {
         tally.failedInserts++;
-        console.warn(`  couldn't save ${h.name}: ${e instanceof Error ? e.message : 'database error'}`);
+        log(`  couldn't save ${h.name}: ${e instanceof Error ? e.message : 'database error'}`);
         continue;
       }
       tally.inserted++;
-      console.log(`  + ${h.name} (${q.bucket})`);
+      log(`  + ${h.name} (${q.bucket})`);
     }
   }
 
-  console.log(
-    `\nDiscovered ${tally.inserted} of ${want} wanted. Already known: ${tally.known}. Excluded: ${tally.excluded}. Not a company: ${tally.notACompany}. Failed searches: ${tally.failedQueries}. Failed saves: ${tally.failedInserts}.`,
-  );
-  if (tally.inserted < want) console.log(`Shortfall of ${want - tally.inserted}: the searches ran out. Run again, or widen "Who we look for" in context/team.md.`);
-  console.log('Next: npm run preview');
+  const summary =
+    `Found ${tally.inserted} of ${want} wanted. Already known: ${tally.known}. Excluded: ${tally.excluded}. Not a company: ${tally.notACompany}. Failed searches: ${tally.failedQueries}. Failed saves: ${tally.failedInserts}.` +
+    (tally.inserted < want ? ` Shortfall of ${want - tally.inserted}: the searches ran out. Run again, or widen "Who we look for" in context/team.md.` : '');
+  return { inserted: tally.inserted, summary };
+}
+
+async function main() {
+  const { summary } = await discover(Number(parseArgs({ options: { count: { type: 'string', default: '20' } } }).values.count));
+  console.log(`\n${summary}\nNext: npm run preview`);
 }
 
 // Run only as a script, not when a test imports nameWebHits.
