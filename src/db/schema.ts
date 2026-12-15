@@ -87,7 +87,6 @@ export const emails = pgTable(
     sentAt: ts('sent_at'),
     sentBy: text('sent_by'),
     season: text('season'), // set when marked sent: seasonOf(sentAt), or the workbook's season
-    createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [
     check('emails_status_chk', oneOf('status', EMAIL_STATUS)),
