@@ -1,37 +1,53 @@
 import Link from 'next/link';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
+import { undoDecision } from '../actions/curate';
 import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn, type History } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, gold, primary, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL } from '../ui';
-import { Act, ContactForm, DraftEditor, RejectLead } from './controls';
+import { CONTACT_CLASS, CONTACT_LABEL, gold, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, who } from '../ui';
+import { Act, ContactForm, DraftEditor, LeadPending, PinLead, RejectLead } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
+type Lead = typeof leads.$inferSelect;
+type Email = typeof emails.$inferSelect;
+
+// Ordered by what needs you first. Titles say what to do, not what the state is called.
 const GROUPS = [
-  ['unresolved', 'Unresolved · copied, not marked sent'],
-  ['approval', 'Needs approval'],
-  ['approved', 'Approved, not copied'],
-  ['ready', 'Ready to draft'],
-  ['unhunted', 'No contact yet'],
-  ['dead', 'Dead ends'],
-  ['unowned', 'Unowned · take over to work them'],
-  ['done', 'Done for this season'],
+  ['unresolved', 'Did you send these?'],
+  ['approval', 'Drafts to approve'],
+  ['approved', 'Approved, ready to copy'],
+  ['ready', 'Ready for a draft'],
+  ['unhunted', 'Waiting on contact search'],
+  ['dead', 'No contact found'],
+  ['unowned', 'Unclaimed: claim one to work it'],
+  ['done', 'Closed for this season'],
 ] as const;
 type Stage = (typeof GROUPS)[number][0];
+// What the list row says under the name: the next step.
+const NEXT: Record<Stage, string> = {
+  unresolved: 'Copied. Mark it sent once it’s gone',
+  approval: 'Read the draft and approve it',
+  approved: 'Copy it into Gmail',
+  ready: 'Write the email',
+  unhunted: 'Find a contact',
+  dead: 'Enter a contact by hand',
+  unowned: 'Claim it to start',
+  done: '',
+};
 // Contact confidence in words plus a border style, never colour alone.
 const BADGE = {
   found: ['Found on their site', 'border-solid border-green-700 bg-green-50 text-green-900'],
-  guessed: ['Guessed — may bounce', 'border-dashed border-amber-700 bg-amber-50 text-amber-900'],
+  guessed: ['Guessed: may bounce', 'border-dashed border-amber-700 bg-amber-50 text-amber-900'],
   none: ['No usable contact', 'border-dotted border-zinc-500 bg-zinc-50 text-zinc-700'],
-  unknown: ['No contact yet', 'border-dotted border-zinc-400 bg-white text-zinc-600'],
+  unknown: ['No contact yet', 'border-dotted border-zinc-400 bg-white text-muted'],
 } as const;
 /** Contact status in the latest season that has one: Mark replied acts on the latest sent email, whatever its season. */
 const latestContact = (h: History, id: string) =>
   [...(h.get(id)?.entries() ?? [])].filter(([, c]) => c.contact !== 'none').sort(([a], [b]) => b.localeCompare(a))[0]?.[1].contact ?? 'none';
-const SOURCE = { manual: 'Entered by a member', preview: 'Listed on their homepage', hunt: 'Contact hunt' } as const;
+const SOURCE = { manual: 'Entered by hand', preview: 'Listed on their homepage', hunt: 'Found by contact search' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
   const me = await guard();
@@ -49,17 +65,17 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   ]);
   const draftOf = new Map(open.map((e) => [e.leadId, e]));
 
-  // Why a lead can't be cold-emailed this season, if it can't.
-  const blocked = (id: string) => {
+  // Why a lead can't be cold-emailed this season, if it can't: [short, full].
+  const blocked = (id: string): [string, string] | null => {
     const now = at(h, id, season);
-    if (now.sponsor === 'sponsor') return `Sponsors us in ${season}. Never cold-email a current sponsor.`;
-    if (now.sponsor === 'declined') return `Declined in ${season}. Back in play next season.`;
-    if (now.contact !== 'none') return `Already ${now.contact === 'replied' ? 'replied to' : 'contacted'} in ${season}.`;
+    if (now.sponsor === 'sponsor') return ['Sponsors us this season', `Sponsors us in ${season}. Never cold-email a current sponsor.`];
+    if (now.sponsor === 'declined') return ['Declined this season', `Said no in ${season}. Back in play next season.`];
+    if (now.contact !== 'none') return [`${now.contact === 'replied' ? 'Replied' : 'Emailed'} this season`, `Already ${now.contact === 'replied' ? 'emailed, and they replied,' : 'emailed'} in ${season}. One email per company per season.`];
     // Same refusal as the draft stage: renewals aren't designed yet (open question 8).
-    if (latestContact(h, id) !== 'none') return 'Contacted in an earlier season. Renewal emails aren’t designed yet: write this one by hand.';
+    if (latestContact(h, id) !== 'none') return ['Emailed last season', 'Emailed in an earlier season. Renewal emails aren’t built yet: write this one by hand in Gmail.'];
     return null;
   };
-  const stage = (l: (typeof visible)[number]): Stage => {
+  const stage = (l: Lead): Stage => {
     const d = draftOf.get(l.id);
     if (d) return d.status === 'drafted' ? 'approval' : d.copiedAt ? 'unresolved' : 'approved';
     if (blocked(l.id)) return 'done';
@@ -68,28 +84,40 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     return l.huntedAt ? 'dead' : 'unhunted';
   };
   const staged = visible.map((l) => ({ ...l, stage: stage(l) }));
-  const sel = staged.find((l) => l.id === get('lead')) ?? staged.find((l) => l.stage !== 'done') ?? staged[0];
+  // Default to the top of the list as shown: the group that needs you first.
+  const order = GROUPS.map(([k]) => k as Stage);
+  const first = [...staged].sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage))[0];
+  const sel = staged.find((l) => l.id === get('lead')) ?? first;
   const link = (q: Record<string, string>) => `/drafts?${new URLSearchParams({ ...(view && { view }), ...q })}`;
   const undoId = get('undo');
-  const [undone] = undoId ? await db.select({ name: leads.companyName, status: leads.status, by: leads.rejectedBy, fresh: sql<boolean>`${leads.rejectedAt} > ${UNDO_WINDOW}` }).from(leads).where(eq(leads.id, undoId)) : [];
+  const [[undone], [sent]] = await Promise.all([
+    undoId ? db.select({ name: leads.companyName, status: leads.status, by: leads.rejectedBy, fresh: sql<boolean>`${leads.rejectedAt} > ${UNDO_WINDOW}` }).from(leads).where(eq(leads.id, undoId)) : [],
+    sel ? db.select().from(emails).where(and(eq(emails.leadId, sel.id), inArray(emails.status, ['sent', 'replied']), isNotNull(emails.body))).orderBy(desc(emails.sentAt)).limit(1) : [],
+  ]);
 
   return (
-    <div className="flex min-h-screen">
-      <section aria-label="Accepted leads" className="flex w-80 shrink-0 flex-col gap-4 border-r border-zinc-200 px-3 py-5">
-        <div className="flex items-center justify-between px-2">
-          <h1 className="text-xl font-bold">Drafts</h1>
-          <div role="group" aria-label="Whose leads" className="flex rounded-md border border-zinc-300 bg-white text-xs font-semibold">
-            <Link href="/drafts" aria-current={!view ? 'true' : undefined} className={`rounded-l-md px-2.5 py-1 ${!view ? 'bg-tiger-tint text-tiger' : 'text-zinc-700'}`}>
-              My leads
-            </Link>
-            <Link href="/drafts?view=all" aria-current={view ? 'true' : undefined} className={`rounded-r-md px-2.5 py-1 ${view ? 'bg-tiger-tint text-tiger' : 'text-zinc-700'}`}>
-              Everyone
-            </Link>
+    // While a lead link loads, the old lead fades and takes no clicks: a click meant for the new one can’t land on the old one.
+    <div className="flex min-h-screen [&:has([data-pending])_main]:pointer-events-none [&:has([data-pending])_main]:opacity-40">
+      <section aria-label="Your leads" className="sticky top-0 flex h-screen w-80 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-white px-3 py-6">
+        <div className="flex flex-col gap-3 px-2">
+          <h1 className="text-2xl font-bold">Outreach</h1>
+          <p className="-mt-2 text-[14px] text-muted">Companies the team accepted, grouped by what each needs next. Top of the list first.</p>
+          <div role="group" aria-label="Whose leads" className="grid grid-cols-2 rounded-md border border-line bg-paper p-0.5 text-[13px] font-semibold">
+            {[['', 'Mine + unclaimed'], ['all', 'Everyone’s']].map(([v, t]) => (
+              <Link key={v} href={v ? '/drafts?view=all' : '/drafts'} aria-current={view === v ? 'true' : undefined} className={`rounded px-2 py-1 text-center ${view === v ? 'bg-white text-tiger shadow-sm' : 'text-muted hover:text-ink'}`}>
+                {t}
+              </Link>
+            ))}
           </div>
         </div>
+        {!view && <p className="-mt-2 px-2 text-[13px] text-muted">Leads other members own are under Everyone’s.</p>}
         {staged.length === 0 && (
-          <p className="px-2 text-zinc-600">
-            No accepted leads yet. Accept some in <Link href="/curate" className="font-semibold text-tiger">Curate</Link>. (The workbook import isn’t merged yet.)
+          <p className="px-2 text-muted">
+            No leads yet. Accept some in{' '}
+            <Link href="/curate" className="font-semibold text-tiger hover:underline">
+              Review new
+            </Link>
+            .
           </p>
         )}
         {GROUPS.map(([key, title]) => {
@@ -97,21 +125,24 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
           if (!items.length) return null;
           return (
             <div key={key} className="flex flex-col gap-0.5">
-              <h2 className="mx-2 mb-1 text-[11px] font-bold uppercase tracking-wider text-zinc-600">
-                {title} · {items.length}
+              <h2 className={`mx-2 mb-1 flex justify-between text-[13px] font-semibold ${key === 'done' ? 'text-muted' : 'text-ink'}`}>
+                {title}
+                <span className="text-muted">{items.length}</span>
               </h2>
               {items.map((l) => (
                 <Link
                   key={l.id}
                   href={link({ lead: l.id })}
                   aria-current={l.id === sel?.id ? 'true' : undefined}
-                  className={`rounded-md px-2.5 py-2 ${l.id === sel?.id ? 'bg-tiger-tint shadow-[inset_3px_0_0_var(--color-tiger)]' : 'hover:bg-zinc-100'}`}
+                  className={`rounded-md px-2.5 py-2 ${l.id === sel?.id ? 'bg-tiger-tint shadow-[inset_3px_0_0_var(--color-tiger)]' : 'hover:bg-paper'}`}
                 >
-                  <span className="block font-semibold">{l.companyName}</span>
-                  <span className="mt-0.5 block text-xs text-zinc-600">
-                    {BADGE[l.contactConfidence ?? 'unknown'][0]}
-                    {l.contactName && ` · ${l.contactName}`}
-                    {view && ` · ${l.ownerEmail === me.email ? 'You' : (l.ownerEmail ?? 'Unowned')}`}
+                  <span className="flex items-center justify-between gap-2 font-semibold">
+                    {l.companyName}
+                    <LeadPending />
+                  </span>
+                  <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-muted">
+                    <span>{l.stage === 'done' ? blocked(l.id)?.[0] : NEXT[l.stage]}</span>
+                    {view && l.ownerEmail && <span className="shrink-0">Owner: {who(l.ownerEmail, me.email)}</span>}
                   </span>
                 </Link>
               ))}
@@ -120,56 +151,166 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
         })}
       </section>
 
-      <main className="flex min-w-0 flex-1 flex-col gap-5 px-8 py-6">
+      <main className="flex min-w-0 max-w-5xl flex-1 flex-col gap-5 px-8 py-7">
         {undone?.status === 'rejected' && undone.by === me.email && undone.fresh && (
-          <div role="status" className="flex items-center gap-4 self-start rounded-lg bg-zinc-900 px-4 py-2.5 text-[13px] text-white">
-            Rejected {undone.name}. It won’t come back after this.
-            <Act run={undoReject.bind(null, undoId)} label="Undo" className={gold} />
+          <div role="status" className="flex items-center gap-4 self-start rounded-lg bg-ink px-4 py-2.5 text-[14px] text-white">
+            Rejected {undone.name}. It won’t come back after 10 minutes.
+            <Act run={undoReject.bind(null, undoId)} label="Undo" className={`${gold} h-7`} />
           </div>
         )}
-        {sel && <Detail lead={sel} me={me.email} h={h} draft={draftOf.get(sel.id)} blockedWhy={blocked(sel.id)} view={view} />}
+        {sel && (
+          <>
+            <PinLead id={sel.id} />
+            <Detail lead={sel} me={me.email} h={h} draft={draftOf.get(sel.id)} sent={sent} blockedWhy={blocked(sel.id)?.[1] ?? null} view={view} />
+          </>
+        )}
       </main>
     </div>
   );
 }
 
-function Detail({
-  lead: l,
-  me,
-  h,
-  draft,
-  blockedWhy,
-  view,
-}: {
-  lead: typeof leads.$inferSelect;
-  me: string;
-  h: History;
-  draft?: typeof emails.$inferSelect;
-  blockedWhy: string | null;
-  view: string;
-}) {
+function Detail({ lead: l, me, h, draft, sent, blockedWhy, view }: { lead: Lead; me: string; h: History; draft?: Email; sent?: Email; blockedWhy: string | null; view: string }) {
   const mine = l.ownerEmail === me;
   const badge = BADGE[l.contactConfidence ?? 'unknown'];
   const formOnly = /contact form/i.test(l.contactMethod ?? '');
   const season = currentSeason();
+  const canReply = mine && latestContact(h, l.id) === 'contacted';
+  // Your own accept, still in the 10-minute window, nothing drafted: it can go back to Review.
+  const undoAccept = mine && !draft && l.acceptedBy === me && !!l.acceptedAt && Date.now() - l.acceptedAt.getTime() < 10 * 60_000;
+  const editable = draft?.subject != null && draft.body != null && (draft.status === 'drafted' || draft.status === 'approved');
+
+  // The outreach track. Only the first unfinished step is "now"; a closed lead shows its reason instead.
+  const steps: [string, boolean][] = [
+    ['Claim', mine],
+    ['Contact', !!l.contactEmail],
+    ['Draft', !!draft],
+    ['Approve', draft?.status === 'approved'],
+    ['Copy to Gmail', !!draft?.copiedAt],
+    ['Mark sent', at(h, l.id, season).contact !== 'none'],
+  ];
+  const now = steps.findIndex(([, ok]) => !ok);
+
   return (
     <>
-      <header className="flex flex-wrap items-baseline gap-x-3.5 gap-y-2">
-        <h2 className="text-xl font-bold">{l.companyName}</h2>
-        <Site website={l.website} domain={l.domain} className="text-[13px]" />
-        <span className="text-xs text-zinc-600">{l.knowsFsae ? 'Knows FSAE' : 'New to FSAE — the draft explains it'}</span>
-        {(mine || !l.ownerEmail) && <RejectLead leadId={l.id} view={view} />}
+      <header className="flex flex-wrap items-start gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="text-2xl font-bold">{l.companyName}</h2>
+          <p className="flex flex-wrap items-baseline gap-x-3 text-[14px] text-muted">
+            <Site website={l.website} domain={l.domain} />
+            <span>Owner: <strong className="font-semibold text-ink">{who(l.ownerEmail, me)}</strong></span>
+            <span>{l.knowsFsae ? 'Knows FSAE: the email skips the explainer' : 'New to FSAE: the email explains it'}</span>
+          </p>
+        </div>
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          {undoAccept && <Act run={undoDecision.bind(null, l.id, 'accept')} label="Undo accept" />}
+        </span>
       </header>
 
-      <div className="flex flex-wrap items-center gap-3 text-[13px]">
-        <span>
-          Owner: <strong>{mine ? 'You' : (l.ownerEmail ?? 'nobody yet')}</strong>
-        </span>
-        {!mine && <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label="Take over" className={primary} />}
-      </div>
+      {blockedWhy && !editable ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white px-4 py-3.5">
+          <span className="font-semibold">Closed for {season}.</span>
+          <span className="text-muted">{blockedWhy}</span>
+          {canReply && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
+          {!mine && latestContact(h, l.id) === 'contacted' && <span className="text-[13px] text-muted">Claim it to mark a reply.</span>}
+          {!mine && latestContact(h, l.id) === 'contacted' && <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} />}
+        </div>
+      ) : (
+        <ol aria-label="Outreach steps" className="grid grid-cols-6 overflow-hidden rounded-lg border border-line bg-white">
+          {steps.map(([name, ok], i) => (
+            <li
+              key={name}
+              aria-current={i === now ? 'step' : undefined}
+              className={`flex items-center gap-2 border-r border-line px-3 py-2.5 text-[13px] font-semibold last:border-r-0 ${i === now ? 'bg-gold-tint text-ink shadow-[inset_0_-3px_0_var(--color-gold)]' : ok ? 'text-tiger' : 'text-muted'}`}
+            >
+              <span aria-hidden className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[12px] ${ok ? 'bg-tiger text-white' : i === now ? 'bg-gold text-ink' : 'border border-line'}`}>
+                {ok ? '✓' : i + 1}
+              </span>
+              {name}
+              <span className="sr-only">{ok ? ', done' : i === now ? ', next' : ''}</span>
+            </li>
+          ))}
+        </ol>
+      )}
 
-      <table className="w-auto border-separate border-spacing-0 rounded-lg border border-zinc-200 bg-white text-[13px]">
-        <caption className="mb-1.5 text-left text-xs font-semibold text-zinc-700">Season history</caption>
+      {/* The step's action, for the steps the editor below doesn't own. */}
+      {!blockedWhy && !mine && (
+        <Next text={l.ownerEmail ? `${who(l.ownerEmail, me)} owns this lead. Only the owner writes and sends its email, so two people never email the same company.` : 'Nobody owns this yet. Claim it to find a contact and write the email; it becomes yours alone.'}>
+          <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} className={gold} />
+        </Next>
+      )}
+      {!blockedWhy && mine && !draft && l.contactEmail && (
+        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
+          {!formOnly && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
+        </Next>
+      )}
+
+      <section aria-label="Contact" className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h3 className="font-semibold">Contact</h3>
+          <span className={`rounded border-[1.5px] px-2 py-0.5 text-[13px] font-semibold ${badge[1]}`}>{badge[0]}</span>
+          {l.contactSource && <span className="text-[13px] text-muted">{SOURCE[l.contactSource]}</span>}
+          {l.contactMethod && <span className="text-[13px] text-muted">Team sheet says: {l.contactMethod}</span>}
+        </div>
+        {l.contactEmail && (
+          <p>
+            <strong>{l.contactName}</strong> {l.contactRole && <span className="text-muted">{l.contactRole}</span>}
+            <br />
+            <span className="font-mono text-[14px]">{l.contactEmail}</span>
+          </p>
+        )}
+        {!l.contactEmail && !l.huntedAt && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-muted">SLOP searches the company’s own web pages for an email address when a lead is claimed. It hasn’t found one yet.</p>
+            {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} />}
+          </div>
+        )}
+        {!l.contactEmail && l.huntedAt && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-muted">The contact search found no address on their own pages. If you find one elsewhere (LinkedIn, a call, a career fair), enter it below.</p>
+            <button disabled className={`${secondary} h-8`} title={`Not built yet. Used ${l.escalations} times.`}>
+              Open site in a real browser (coming)
+            </button>
+          </div>
+        )}
+        {mine ? (
+          <details className="border-t border-line pt-3" open={!l.contactEmail}>
+            <summary className="cursor-pointer text-[14px] font-semibold text-tiger">{l.contactEmail ? 'Change the contact' : 'Enter a contact by hand'}</summary>
+            <div className="pt-3">
+              <ContactForm key={`${l.contactEmail}-${l.huntedAt}`} leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail, confidence: l.contactConfidence }} />
+            </div>
+          </details>
+        ) : (
+          <p className="text-[13px] text-muted">Only the owner changes the contact.</p>
+        )}
+      </section>
+
+      {editable &&
+        (mine ? (
+          <DraftEditor key={draft.id} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
+        ) : (
+          <p className="text-muted">{who(l.ownerEmail, me)}’s draft. Only the owner edits, approves and sends it.</p>
+        ))}
+
+      {sent && (
+        <details className="rounded-lg border border-line bg-white p-4">
+          <summary className="cursor-pointer font-semibold">
+            The email that was sent <span className="font-normal text-muted">({sent.season})</span>
+          </summary>
+          <p className="mt-3 font-semibold">{sent.subject}</p>
+          <p className="mt-2 max-w-[72ch] whitespace-pre-wrap text-ink/85">{sent.body}</p>
+        </details>
+      )}
+
+
+      <table className="w-auto self-start border-separate border-spacing-0 overflow-hidden rounded-lg border border-line bg-white text-[14px]">
+        <caption className="mb-1.5 text-left text-[13px] font-semibold text-muted">History by season</caption>
+        <thead>
+          <tr className="text-left text-[13px] text-muted">
+            <th scope="col" className="border-b border-line px-3 py-1.5 font-semibold">Season</th>
+            <th scope="col" className="border-b border-line px-3 py-1.5 font-semibold">Email</th>
+            <th scope="col" className="border-b border-line px-3 py-1.5 font-semibold">Sponsor status</th>
+          </tr>
+        </thead>
         <tbody>
           {seasonsIn(h)
             .filter((s) => s === season || h.get(l.id)?.has(s))
@@ -177,78 +318,30 @@ function Detail({
               const c = at(h, l.id, s);
               return (
                 <tr key={s}>
-                  <th scope="row" className="px-3 py-1.5 text-left font-semibold tabular-nums">{s}</th>
-                  <td className="px-3 py-1.5"><span className={`rounded px-1.5 text-xs font-semibold ${CONTACT_CLASS[c.contact]}`}>{CONTACT_LABEL[c.contact]}</span></td>
-                  <td className="px-3 py-1.5"><span className={`text-xs ${SPONSOR_CLASS[c.sponsor]}`}>{SPONSOR_LABEL[c.sponsor]}</span></td>
+                  <th scope="row" className="px-3 py-1.5 text-left font-semibold">{s}</th>
+                  <td className="px-3 py-1.5"><span className={`rounded px-1.5 text-[13px] font-semibold ${CONTACT_CLASS[c.contact]}`}>{CONTACT_LABEL[c.contact]}</span></td>
+                  <td className="px-3 py-1.5"><span className={`text-[13px] ${SPONSOR_CLASS[c.sponsor]}`}>{SPONSOR_LABEL[c.sponsor]}</span></td>
                 </tr>
               );
             })}
         </tbody>
       </table>
 
-      <div className="flex flex-col gap-2.5 rounded-lg border border-zinc-200 bg-white p-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-semibold text-zinc-700">Contact</span>
-          <span className={`rounded border-[1.5px] px-2 py-0.5 text-xs font-semibold ${badge[1]}`}>{badge[0]}</span>
-          {l.contactSource && <span className="text-xs text-zinc-600">{SOURCE[l.contactSource]}</span>}
-          {l.contactMethod && <span className="text-xs text-zinc-600">· Sheet says: {l.contactMethod}</span>}
-        </div>
-        {l.contactEmail && (
-          <p className="leading-normal">
-            <strong>{l.contactName}</strong> {l.contactRole}
-            <br />
-            <span className="font-mono text-[13px]">{l.contactEmail}</span>
-          </p>
-        )}
-        {!l.contactEmail && !l.huntedAt && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-zinc-700">Not hunted yet. Hunting starts when the lead is accepted or taken over; refresh in a moment to see what it found.</p>
-            {mine && <Act run={findContact.bind(null, l.id)} label="Find contact now" />}
-          </div>
-        )}
-        {!l.contactEmail && l.huntedAt && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-zinc-700">Dead end: no address on the company&apos;s own pages. Enter one by hand, or render the site in a browser.</p>
-            <button disabled className={secondary}>
-              Render site in browser
-            </button>
-            <span className="text-xs text-zinc-600">Not built yet. Used {l.escalations} times.</span>
-          </div>
-        )}
-        {mine ? (
-          <details className="border-t border-zinc-100 pt-2.5" open={!l.contactEmail}>
-            <summary className="cursor-pointer text-[13px] font-semibold text-tiger">{l.contactEmail ? 'Change contact by hand' : 'Enter contact by hand'}</summary>
-            <div className="pt-3">
-              <ContactForm key={`${l.contactEmail}-${l.huntedAt}`} leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail, confidence: l.contactConfidence }} />
-            </div>
-          </details>
-        ) : (
-          <p className="text-xs text-zinc-600">Take it over to change the contact.</p>
-        )}
-      </div>
-
-      {draft?.subject != null && draft.body != null && (draft.status === 'drafted' || draft.status === 'approved') ? (
-        mine ? (
-          <DraftEditor key={`${draft.id}-${draft.status}-${!!draft.copiedAt}`} draft={{ id: draft.id, subject: draft.subject, body: draft.body, status: draft.status, copied: !!draft.copiedAt }} />
-        ) : (
-          <p className="text-zinc-700">{l.ownerEmail}&apos;s draft. Only the owner edits, approves and sends it.</p>
-        )
-      ) : (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-white p-5">
-          <span className="min-w-64 flex-1 text-zinc-700">
-            {blockedWhy ??
-              (!mine
-                ? 'Take it over to draft. Only the owner drafts, approves and sends.'
-                : formOnly
-                  ? 'Their contact method is a contact form, so this one can’t be cold-emailed. Use the form on their site.'
-                  : `No draft yet. It will use the ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and facts from their site.`)}
-          </span>
-          {blockedWhy && mine && latestContact(h, l.id) === 'contacted' && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
-          {!blockedWhy && mine && !formOnly && (
-            <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={primary} />
-          )}
-        </div>
+      {(mine || !l.ownerEmail) && (
+        <footer className="flex flex-wrap items-center gap-3 border-t border-line pt-4 text-[14px] text-muted">
+          Not a fit after all?
+          <RejectLead leadId={l.id} view={view} />
+        </footer>
       )}
     </>
+  );
+}
+
+function Next({ text, children }: { text: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#ecd36a] bg-gold-tint px-4 py-3.5">
+      <span className="min-w-64 flex-1 max-w-[72ch]">{text}</span>
+      {children}
+    </div>
   );
 }

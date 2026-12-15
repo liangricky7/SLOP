@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import { Barlow } from 'next/font/google';
 import { connection } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { db } from '@/db';
@@ -10,9 +10,10 @@ import { hasKey } from '@/lib/keys';
 import { lock } from './actions/key';
 import { KeyGate } from './key-gate';
 import { NavLink } from './nav-link';
+import { Mark } from './ui';
 import './globals.css';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
+const barlow = Barlow({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-barlow' });
 
 export const metadata: Metadata = {
   title: 'Sponsorship Lead Outreach Pipeline',
@@ -26,8 +27,8 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await connection();
   return (
-    <html lang="en" className={inter.variable}>
-      <body className="bg-zinc-50 font-sans text-sm text-zinc-900 antialiased">
+    <html lang="en" className={barlow.variable}>
+      <body className="bg-paper font-sans text-[15px] leading-snug text-ink antialiased">
         {hasKey() ? <Shell>{children}</Shell> : <KeyGate />}
       </body>
     </html>
@@ -38,15 +39,16 @@ async function Shell({ children }: { children: React.ReactNode }) {
   const me = await currentMember();
   if (!me) {
     return (
-      <main className="mx-auto mt-24 max-w-md rounded-lg border border-zinc-200 bg-white p-6">
-        <h1 className="text-base font-semibold">Who are you?</h1>
+      <main className="mx-auto mt-24 flex max-w-md flex-col gap-3 rounded-lg border border-line bg-white p-7">
+        <Mark />
+        <h1 className="text-xl font-bold">Sign in to continue</h1>
         {signInReady ? (
-          <form action={signIn} className="mt-3 flex flex-col gap-3">
-            <p className="text-zinc-700">Sign in so decisions and ownership have your name on them. Only team members listed in ALLOWED_EMAILS get in.</p>
-            <button className="self-start rounded-md bg-tiger px-3 py-1.5 font-semibold text-white hover:bg-tiger/90">Sign in with Google</button>
+          <form action={signIn} className="flex flex-col gap-4">
+            <p className="text-muted">Your name goes on every lead you claim and every email you approve. Only team members on the allowed list get in.</p>
+            <button className="self-start rounded-md bg-tiger px-3.5 py-2 font-semibold text-white hover:brightness-95">Sign in with Google</button>
           </form>
         ) : (
-          <p className="mt-2 text-zinc-700">
+          <p className="text-muted">
             Google sign-in needs <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in{' '}
             <code>.env.local</code>. Until then, put your email in <code>ALLOWED_EMAILS</code>; the first address is treated as you.
           </p>
@@ -62,31 +64,38 @@ async function Shell({ children }: { children: React.ReactNode }) {
     .from(leads);
   return (
     <div className="flex min-h-screen">
-      <nav aria-label="Main" className="sticky top-0 flex h-screen w-56 shrink-0 flex-col gap-1 border-r border-zinc-200 bg-white px-3 py-5">
-        <div className="flex items-center gap-2 px-2.5 pb-4 text-[15px] font-bold tracking-wide">
-          <span className="size-2.5 rounded-sm bg-tiger" aria-hidden />
-          SLOP
+      <nav aria-label="Main" className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-line bg-white px-3 py-5">
+        <div className="px-2.5 pb-6">
+          <Mark />
         </div>
-        <NavLink href="/curate" label="Curate" count={n.curate} />
-        <NavLink href="/drafts" label="Drafts" count={n.mine} />
-        <NavLink href="/companies" label="Companies" />
-        <div className="mt-auto flex flex-col gap-2 border-t border-zinc-200 px-2.5 pt-3 text-xs leading-relaxed text-zinc-600">
+        <p className="px-2.5 pb-1.5 text-[13px] font-semibold text-muted">Outreach, in order</p>
+        <div className="flex flex-col gap-0.5">
+          <NavLink href="/curate" step={1} label="Review new" hint="Keep or drop companies we found" count={n.curate} />
+          <NavLink href="/drafts" step={2} label="Outreach" hint="Your leads: contact, email, send" count={n.mine} />
+        </div>
+        <p className="px-2.5 pb-1.5 pt-6 text-[13px] font-semibold text-muted">Records</p>
+        <NavLink href="/companies" label="Companies" hint="Who was emailed and who sponsors, by season" />
+        <div className="mt-auto flex flex-col gap-2 border-t border-line px-2.5 pt-3 text-[13px] text-muted">
           <p>
-            You are <strong className="text-zinc-800">{me.email}</strong>
-            {signInReady ? '.' : ' (dev stand-in, not real sign-in).'}
+            Signed in as <strong className="font-semibold text-ink">{me.email}</strong>
+            {signInReady ? '' : ' (test sign-in)'}
           </p>
-          {signInReady && (
-            <form action={signOut}>
-              <button className="font-semibold text-tiger hover:underline">Sign out</button>
+          <div className="flex gap-4">
+            {signInReady && (
+              <form action={signOut}>
+                <button className="font-semibold text-tiger hover:underline">Sign out</button>
+              </form>
+            )}
+            <form action={lock}>
+              <button className="font-semibold text-tiger hover:underline" title="Forget the API key. Someone has to enter it again before SLOP works.">
+                Lock SLOP
+              </button>
             </form>
-          )}
-          <p>SLOP never sends email. You paste into Gmail and mark it sent here.</p>
-          <form action={lock}>
-            <button className="font-semibold text-tiger hover:underline">Lock (forget the API key)</button>
-          </form>
+          </div>
         </div>
       </nav>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }
+

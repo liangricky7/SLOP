@@ -1,18 +1,46 @@
 'use client';
 
+import { useLinkStatus } from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import type { Result } from '../actions/companies';
 import { approveDraft, killDraft, markCopied, markSent, rejectLead, saveContact, saveDraft } from '../actions/drafts';
-import { attempt, danger, gold, label, primary, secondary } from '../ui';
-
+import { attempt, danger, field, gold, label, primary, secondary } from '../ui';
 
 function Status({ r }: { r: Result | null }) {
   return (
-    <span role="status" className={`text-xs ${r?.ok === false ? 'font-semibold text-red-800' : 'text-zinc-600'}`}>
+    <span role="status" className={`text-[13px] ${r?.ok === false ? 'font-semibold text-red-800' : 'text-muted'}`}>
       {r?.message}
     </span>
   );
+}
+
+/** Pressed and waiting on the server: the button says so instead of just greying out. */
+function Busy({ on, children }: { on: boolean; children: React.ReactNode }) {
+  return (
+    <>
+      {on && <span aria-hidden className="size-2 animate-pulse rounded-full bg-current" />}
+      {children}
+      {on && '…'}
+    </>
+  );
+}
+
+/** Inside a lead link: a dot while that lead loads. Its data-pending also fades the old lead (see the page). */
+export function LeadPending() {
+  const { pending } = useLinkStatus();
+  return pending ? <span data-pending role="status" aria-label="Loading" className="size-2 shrink-0 animate-pulse rounded-full bg-tiger" /> : null;
+}
+
+/** Put the shown lead in the URL, so it stays selected when an action moves it to another group. */
+export function PinLead({ id }: { id: string }) {
+  useEffect(() => {
+    const u = new URL(location.href);
+    if (u.searchParams.get('lead') === id) return;
+    u.searchParams.set('lead', id);
+    history.replaceState(history.state, '', u);
+  }, [id]);
+  return null;
 }
 
 /** One button, one server action; says what happened next to it. */
@@ -21,8 +49,8 @@ export function Act({ run, label, className = secondary }: { run: () => Promise<
   const [r, setR] = useState<Result | null>(null);
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <button type="button" disabled={pending} onClick={() => start(async () => setR(await attempt(run())))} className={className}>
-        {label}
+      <button type="button" disabled={pending} aria-busy={pending} onClick={() => start(async () => setR(await attempt(run())))} className={className}>
+        <Busy on={pending}>{label}</Busy>
       </button>
       <Status r={r} />
     </span>
@@ -35,12 +63,14 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
   return (
-    <span className="ml-auto inline-flex items-center gap-2">
+    <span className="inline-flex items-center gap-2">
       <Status r={r} />
       <button
         type="button"
         disabled={pending}
+        aria-busy={pending}
         className={danger}
+        title="Drops the company for good. You can undo for 10 minutes."
         onClick={() =>
           start(async () => {
             const res = await attempt(rejectLead(leadId));
@@ -49,7 +79,7 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
           })
         }
       >
-        Reject lead
+        <Busy on={pending}>Reject lead</Busy>
       </button>
     </span>
   );
@@ -59,32 +89,35 @@ type Known = { name: string | null; role: string | null; email: string | null; c
 export function ContactForm({ leadId, known }: { leadId: string; known: Known }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
-  const field = 'h-9 w-full rounded-md border border-zinc-300 bg-white px-2.5 text-sm';
   return (
-    <form action={(fd) => start(async () => setR(await attempt(saveContact(leadId, fd))))} className="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-4">
+    <form action={(fd) => start(async () => setR(await attempt(saveContact(leadId, fd))))} className="grid max-w-3xl grid-cols-2 items-end gap-3">
       <label className={label}>
-        Name
-        <input name="name" defaultValue={known.name ?? ''} placeholder="Optional" className={field} />
-      </label>
-      <label className={label}>
-        Role
-        <input name="role" defaultValue={known.role ?? ''} placeholder="Optional" className={field} />
-      </label>
-      <label className={label}>
-        Email
+        Email address
         <input name="email" type="email" defaultValue={known.email ?? ''} className={field} />
       </label>
       <label className={label}>
-        How sure?
+        How sure are you of it?
         <select name="confidence" defaultValue={known.confidence ?? 'guessed'} className={field}>
-          <option value="found">Found on their site</option>
-          <option value="guessed">Guessed</option>
+          <option value="found">Found it on their own site</option>
+          <option value="guessed">Guessed (e.g. first.last@): may bounce</option>
           <option value="none">No usable contact</option>
         </select>
       </label>
+      <label className={label}>
+        <span>
+          Name <span className="font-normal text-muted">(optional)</span>
+        </span>
+        <input name="name" defaultValue={known.name ?? ''} className={field} />
+      </label>
+      <label className={label}>
+        <span>
+          Role <span className="font-normal text-muted">(optional)</span>
+        </span>
+        <input name="role" defaultValue={known.role ?? ''} className={field} />
+      </label>
       <span className="col-span-full flex items-center gap-3">
-        <button disabled={pending} className={primary}>
-          Save contact
+        <button disabled={pending} aria-busy={pending} className={primary}>
+          <Busy on={pending}>Save contact</Busy>
         </button>
         <Status r={r} />
       </span>
@@ -94,51 +127,56 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
 
 type Draft = { id: string; subject: string; body: string; status: 'drafted' | 'approved'; copied: boolean };
 
-const PILL = {
-  drafted: ['Drafted · needs approval', 'bg-zinc-100 text-zinc-700', 'Approve it to unlock Copy email.'],
-  approved: ['Approved', 'bg-tiger-tint text-[#2e1254]', 'Copy it, paste into Gmail, send from there.'],
-  copied: ['Copied · not marked sent', 'bg-amber-100 text-zinc-900', 'Sent it? Mark sent. Otherwise it stays in Unresolved; it can’t be edited or killed now.'],
-  edited: ['Edited · save to keep', 'bg-zinc-100 text-zinc-700', 'Saving an edit sends it back for approval.'],
+// What to do now, per state. Each step's button is gold only when it's the step.
+const HINT = {
+  drafted: 'Read it, fix anything by hand, then approve it. Copying unlocks once it’s approved.',
+  approved: 'Copy it, paste it into a new Gmail message to the contact, and send it from there.',
+  copied: 'Sent it from Gmail? Mark it sent. Until then it stays under “Did you send these?” and can’t be edited.',
+  edited: 'You changed it. Save your edits; an approved draft goes back to needing approval.',
 } as const;
 
 export function DraftEditor({ draft }: { draft: Draft }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();
+  const [doing, setDoing] = useState('');
   const [r, setR] = useState<Result | null>(null);
   const dirty = subject !== draft.subject || body !== draft.body;
-  const run = (fn: () => Promise<Result>) => start(async () => setR(await attempt(fn())));
-  const pill = PILL[dirty ? 'edited' : draft.copied ? 'copied' : draft.status];
-  const field = 'w-full rounded-md border border-zinc-300 bg-white px-2.5 py-2 text-sm';
+  const state = dirty ? 'edited' : draft.copied ? 'copied' : draft.status;
+  const run = (name: string, fn: () => Promise<Result>) => {
+    setDoing(name);
+    start(async () => setR(await attempt(fn())));
+  };
+  const step = (name: string, now: boolean) => ({ 'aria-busy': pending && doing === name, className: now ? gold : secondary });
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-zinc-200 bg-white p-4">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="text-xs font-semibold text-zinc-700">Draft</span>
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill[1]}`}>{pill[0]}</span>
-        <span className="text-xs text-zinc-600">{pill[2]}</span>
+    <section aria-label="Draft" className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="font-semibold">Email draft</h3>
+        <span className="text-[14px] text-muted">{HINT[state]}</span>
       </div>
       <label className={label}>
         Subject
-        <input value={subject} readOnly={draft.copied} onChange={(e) => setSubject(e.target.value)} className={field} />
+        <input value={subject} readOnly={draft.copied} onChange={(e) => setSubject(e.target.value)} className={`${field} read-only:bg-paper`} />
       </label>
       <label className={label}>
         Body
-        <textarea value={body} readOnly={draft.copied} onChange={(e) => setBody(e.target.value)} rows={12} className={`${field} resize-y leading-relaxed`} />
+        <textarea value={body} readOnly={draft.copied} onChange={(e) => setBody(e.target.value)} rows={14} className={`${field} h-auto resize-y py-2 leading-relaxed read-only:bg-paper`} />
       </label>
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-line bg-white/95 px-4 py-3 backdrop-blur-sm">
         {dirty && (
-          <button disabled={pending} onClick={() => run(() => saveDraft(draft.id, subject, body))} className={secondary}>
-            Save edits
+          <button disabled={pending} {...step('save', true)} onClick={() => run('save', () => saveDraft(draft.id, subject, body))}>
+            <Busy on={pending && doing === 'save'}>Save edits</Busy>
           </button>
         )}
-        <button disabled={pending || draft.status !== 'drafted'} onClick={() => run(() => approveDraft(draft.id, subject, body))} className={primary}>
-          Approve draft
+        <button disabled={pending || draft.status !== 'drafted'} {...step('approve', state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
+          <Busy on={pending && doing === 'approve'}>{draft.status === 'approved' ? 'Approved ✓' : 'Approve draft'}</Busy>
         </button>
         <button
           disabled={pending || draft.status !== 'approved' || dirty}
+          {...step('copy', state === 'approved')}
           onClick={() =>
-            run(async () => {
+            run('copy', async () => {
               // Record the copy first: an unrecorded copy is invisible to Take over. Copy the text the
               // server says was approved, not this tab's, which may be stale.
               const res = await markCopied(draft.id);
@@ -151,18 +189,17 @@ export function DraftEditor({ draft }: { draft: Draft }) {
               }
             })
           }
-          className={gold}
         >
-          Copy email
+          <Busy on={pending && doing === 'copy'}>{draft.copied ? 'Copy email again' : 'Copy email'}</Busy>
         </button>
-        <button disabled={pending || !draft.copied || dirty} onClick={() => run(() => markSent(draft.id))} className={secondary}>
-          Mark sent
+        <button disabled={pending || !draft.copied || dirty} {...step('sent', state === 'copied')} onClick={() => run('sent', () => markSent(draft.id))}>
+          <Busy on={pending && doing === 'sent'}>Mark sent</Busy>
         </button>
         <Status r={r} />
-        <button disabled={pending || draft.copied} onClick={() => run(() => killDraft(draft.id))} className={`${danger} ml-auto`}>
-          Kill draft
+        <button disabled={pending || draft.copied} onClick={() => run('kill', () => killDraft(draft.id))} className={`${danger} ml-auto`} title="Deletes this draft. The lead stays yours.">
+          <Busy on={pending && doing === 'kill'}>Delete draft</Busy>
         </button>
       </div>
-    </div>
+    </section>
   );
 }
