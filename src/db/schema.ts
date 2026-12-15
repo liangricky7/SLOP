@@ -12,6 +12,7 @@ export const LEAD_STATUS = ['discovered', 'accepted', 'rejected'] as const;
 export const PREVIEW_BASIS = ['fetched', 'metadata'] as const;
 // 'verified' is deliberately absent: nothing may write it until the spec defines what earns it.
 export const CONFIDENCE = ['found', 'guessed', 'none'] as const;
+export const FORM_KIND = ['contact', 'donation'] as const; // donation = their own donation/sponsorship request page or portal
 export const CONTACT_SOURCE = ['preview', 'hunt', 'manual'] as const;
 export const EMAIL_STATUS = ['drafted', 'approved', 'sent', 'replied'] as const;
 export const SPONSOR_STATUS = ['in_talks', 'sponsor', 'declined'] as const;
@@ -60,7 +61,10 @@ export const leads = pgTable(
     contactName: text('contact_name'),
     contactRole: text('contact_role'),
     contactEmail: text('contact_email'),
-    contactConfidence: text('contact_confidence', { enum: CONFIDENCE }),
+    contactConfidence: text('contact_confidence', { enum: CONFIDENCE }), // the email's; phone and form are only ever stored as written on a page (or typed by a member)
+    contactPhone: text('contact_phone'),
+    contactFormUrl: text('contact_form_url'),
+    contactFormKind: text('contact_form_kind', { enum: FORM_KIND }),
     contactSource: text('contact_source', { enum: CONTACT_SOURCE }),
     huntedAt: ts('hunted_at'),
     escalations: integer('escalations').notNull().default(0),
@@ -70,6 +74,7 @@ export const leads = pgTable(
     check('leads_preview_basis_chk', sql`preview_basis is null or ${oneOf('preview_basis', PREVIEW_BASIS)}`),
     check('leads_confidence_chk', sql`contact_confidence is null or ${oneOf('contact_confidence', CONFIDENCE)}`),
     check('leads_contact_source_chk', sql`contact_source is null or ${oneOf('contact_source', CONTACT_SOURCE)}`),
+    check('leads_form_kind_chk', sql`(contact_form_url is null and contact_form_kind is null) or (contact_form_url is not null and ${oneOf('contact_form_kind', FORM_KIND)})`),
     check('leads_relevance_chk', sql`relevance is null or (relevance >= 0 and relevance <= 1)`),
   ],
 ).enableRLS();

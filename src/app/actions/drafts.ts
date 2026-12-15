@@ -3,7 +3,7 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
-import { CONFIDENCE, emails, leads } from '@/db/schema';
+import { CONFIDENCE, emails, FORM_KIND, leads } from '@/db/schema';
 import { seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
@@ -85,7 +85,13 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
   const confidence = text('confidence');
   const email = text('email');
   if (!(CONFIDENCE as readonly string[]).includes(confidence ?? '')) return { ok: false, message: 'Pick how sure you are.' };
-  if (confidence !== 'none' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email ?? '')) return { ok: false, message: 'Enter an email address, or pick "No usable contact".' };
+  if (confidence !== 'none' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email ?? '')) return { ok: false, message: 'Enter an email address, or pick "No usable email".' };
+  const phone = text('phone');
+  if (phone && !/^[\d\s().+-]{7,}$/.test(phone)) return { ok: false, message: 'Enter the phone number with digits only, or leave it blank.' };
+  const formUrl = text('formUrl');
+  if (formUrl && !/^https?:\/\/\S+$/i.test(formUrl)) return { ok: false, message: 'The form link must start with http:// or https://.' };
+  const formKind = formUrl ? (text('formKind') ?? 'contact') : null;
+  if (formKind && !(FORM_KIND as readonly string[]).includes(formKind)) return { ok: false, message: 'Pick what kind of form it is.' };
   const rows = await db
     .update(leads)
     .set({
@@ -93,6 +99,9 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
       contactRole: text('role'),
       contactEmail: confidence === 'none' ? null : email,
       contactConfidence: confidence as (typeof CONFIDENCE)[number],
+      contactPhone: phone,
+      contactFormUrl: formUrl,
+      contactFormKind: formKind as (typeof FORM_KIND)[number] | null,
       contactSource: 'manual',
       huntedAt: new Date(),
     })

@@ -22,7 +22,7 @@ const GROUPS = [
   ['approved', 'Approved, ready to copy'],
   ['ready', 'Ready for a draft'],
   ['unhunted', 'Waiting on contact search'],
-  ['dead', 'No contact found'],
+  ['dead', 'No way to reach them found'],
   ['unowned', 'Unclaimed: claim one to work it'],
   ['done', 'Closed for this season'],
 ] as const;
@@ -42,12 +42,14 @@ const NEXT: Record<Stage, string> = {
 const BADGE = {
   found: ['Found on their site', 'border-solid border-green-700 bg-green-50 text-green-900'],
   guessed: ['Guessed: may bounce', 'border-dashed border-amber-700 bg-amber-50 text-amber-900'],
-  none: ['No usable contact', 'border-dotted border-zinc-500 bg-zinc-50 text-zinc-700'],
+  none: ['No usable email', 'border-dotted border-zinc-500 bg-zinc-50 text-zinc-700'],
   unknown: ['No contact yet', 'border-dotted border-zinc-400 bg-white text-muted'],
 } as const;
 /** Contact status in the latest season that has one: Mark replied acts on the latest sent email, whatever its season. */
 const latestContact = (h: History, id: string) =>
   [...(h.get(id)?.entries() ?? [])].filter(([, c]) => c.contact !== 'none').sort(([a], [b]) => b.localeCompare(a))[0]?.[1].contact ?? 'none';
+/** Any channel at all: an email, a phone or a web form. Without one a hunted lead is a Dead End. */
+const reachable = (l: Lead) => !!(l.contactEmail || l.contactPhone || l.contactFormUrl);
 const SOURCE = { manual: 'Entered by hand', preview: 'Listed on their homepage', hunt: 'Found by contact search' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
@@ -81,7 +83,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     if (d) return d.status === 'drafted' ? 'approval' : d.copiedAt ? 'unresolved' : 'approved';
     if (blocked(l.id)) return 'done';
     if (!l.ownerEmail) return 'unowned';
-    if (l.contactEmail) return 'ready';
+    if (reachable(l)) return 'ready';
     return l.huntedAt ? 'dead' : 'unhunted';
   };
   const staged = visible.map((l) => ({ ...l, stage: stage(l) }));
@@ -182,7 +184,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
   // The outreach track. Only the first unfinished step is "now"; a closed lead shows its reason instead.
   const steps: [string, boolean][] = [
     ['Claim', mine],
-    ['Contact', !!l.contactEmail],
+    ['Contact', reachable(l)],
     ['Draft', !!draft],
     ['Approve', draft?.status === 'approved'],
     ['Copy to Gmail', !!draft?.copiedAt],
@@ -264,13 +266,30 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
             <span className="font-mono text-[14px]">{l.contactEmail}</span>
           </p>
         )}
+        {(l.contactPhone || l.contactFormUrl) && (
+          <p className="flex flex-col gap-1 text-[14px]">
+            {l.contactFormKind === 'donation' && (
+              <span>
+                <strong>They take sponsorship/donation requests here (use this first):</strong>{' '}
+                <a href={l.contactFormUrl!} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
+              </span>
+            )}
+            {l.contactFormKind === 'contact' && (
+              <span>
+                Contact form:{' '}
+                <a href={l.contactFormUrl!} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
+              </span>
+            )}
+            {l.contactPhone && <span>Phone: <span className="font-mono">{l.contactPhone}</span></span>}
+          </p>
+        )}
         {!l.contactEmail && !l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-muted">SLOP searches the company’s own web pages for an email address when a lead is claimed. It hasn’t found one yet.</p>
             {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} />}
           </div>
         )}
-        {!l.contactEmail && l.huntedAt && (
+        {!reachable(l) && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-muted">The contact search found no address on their own pages. If you find one elsewhere (LinkedIn, a call, a career fair), enter it below.</p>
             <button disabled className={`${secondary} h-8`} title={`Not built yet. Used ${l.escalations} times.`}>
@@ -282,7 +301,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
           <details className="border-t border-line pt-3" open={!l.contactEmail}>
             <summary className="cursor-pointer text-[14px] font-semibold text-tiger">{l.contactEmail ? 'Change the contact' : 'Enter a contact by hand'}</summary>
             <div className="pt-3">
-              <ContactForm key={`${l.contactEmail}-${l.huntedAt}`} leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail, confidence: l.contactConfidence }} />
+              <ContactForm key={`${l.contactEmail}-${l.contactPhone}-${l.contactFormUrl}-${l.huntedAt}`} leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail, confidence: l.contactConfidence, phone: l.contactPhone, formUrl: l.contactFormUrl, formKind: l.contactFormKind }} />
             </div>
           </details>
         ) : (

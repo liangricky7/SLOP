@@ -46,11 +46,13 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 - **Hunt** — **starts automatically on accept, and on Take over of a lead that hasn't been hunted** (the action kicks it off in the background; the click never waits). Take over is how the imported leads, which skip Curate, get hunted. Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
   0. `previewEmail` if Preview already found one (don't re-fetch)
   1. homepage fetch: `mailto:` links, visible addresses
-  2. obvious contact/about/team pages on the same host
+  2. obvious contact/about/team/sponsorship/giving pages the homepage links to on the same host (link-only; SLOP never probes unlinked paths)
   3. model *extraction* over fetched HTML (name + role + email that are on the page) — **only if rungs 0–2 found no address**; a found address ends the ladder
   4. Playwright render — **manual only**, a per-lead button on a dead end; each use increments `escalations`
 
-  Sets `huntedAt` when done. Nothing found → confidence `none` = **Dead End**: kept, flagged in `/drafts`, never hidden or dropped.
+  On every page it reads, hunt also keeps the **other channels** written there: a phone (`tel:` links first, then written North American numbers, fax lines skipped), and a web form — a **donation/sponsorship request route** (a link whose text or path reads like "donation request" / "community giving", or to a known giving portal such as Benevity or CyberGrants; it may be off-site, because the company's own page links to it) beats a same-site **contact form** (a form with a message box, or an embedded Google/Jot/Type/HubSpot form). These are cheap code reads only, never the model. A found address still ends the ladder; channels from the pages read so far are kept with it. Rung 0 fetches nothing, so it finds no channels.
+
+  Sets `huntedAt` when done. No email, phone or form → **Dead End**: kept, flagged in `/drafts`, never hidden or dropped.
 - **Draft** — only for leads the owner explicitly selects. **Fill-in-the-blank templates, not free writing.** Hand-written templates live in `context/templates/`, read per invocation like `team.md`: fixed text (introduction, value pitch, sponsor-packet offer) with a few named slots. There is one template per value pitch, each in a knows-FSAE and a doesn't-know version; code picks the version by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). The model sees team narrative from `team.md`, the company's retrieved text, `sponsorAsk`, `notes` and `locality`, and returns JSON: which value-pitch template fits, plus a one- or two-sentence `hook` about the company. Code fills the slots (contact name when known, company name, hook) and assembles the email — **the model never writes the rest of it**. Hook from retrieved facts only; no usable fact → the template's generic line stays. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead with a `sent` email in the current season, and any lead whose sponsor status this season is `sponsor` or `declined`.** A company contacted in an earlier season may be drafted again, but the draft view shows its season history and the draft must not read as a first contact (see open question on renewals).
 - **Approve** (`/drafts`, gate 2) — see Frontend.
 
@@ -61,9 +63,11 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 | `verified` | **No producer yet.** Nothing — hunt or human — may write it until we define what earns it. The database check constraint refuses it until then |
 | `found` | Address appears literally on a page the company controls. Cap for anything built from `previewEmail` |
 | `guessed` | Inferred pattern (`first.last@domain`). Common, often wrong |
-| `none` | Nothing usable → Dead End (`huntedAt IS NOT NULL AND contactConfidence = 'none'` — derived, no flag column) |
+| `none` | No usable address |
 
-Confidence is stored by whoever wrote the contact and **never recomputed or raised downstream**. When unsure between `found` and `guessed`, pick `guessed` — SLOP never sees a bounce, so nothing will ever correct it. A member can enter a contact manually (`found`/`guessed`/`none` only, `contactSource = 'manual'`); **a manual contact ends hunting for that lead** — a hunt that finishes afterwards is discarded, not merged.
+Confidence labels the **email only**. `contactPhone` and `contactFormUrl` carry no label: they are stored only as written on a company page (or a portal it links to) or as typed by a member, never guessed. **Dead End** is derived, no flag column: `huntedAt IS NOT NULL AND contactEmail, contactPhone, contactFormUrl are all null`. A lead with a phone or form but no email is reachable, not a Dead End.
+
+Confidence is stored by whoever wrote the contact and **never recomputed or raised downstream**. When unsure between `found` and `guessed`, pick `guessed` — SLOP never sees a bounce, so nothing will ever correct it. A member can enter a contact manually (`found`/`guessed`/`none` only, plus an optional phone and form link, `contactSource = 'manual'`); **a manual contact ends hunting for that lead** — a hunt that finishes afterwards is discarded, not merged.
 
 ### Seasons
 
@@ -89,7 +93,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
   | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail` | Preview |
   | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy`, `rejectedAt`, `rejectedBy` | A member (UI) |
   | `ownerEmail` | Set to the accepter on accept; changed only by an explicit **Take over** (UI) |
-  | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |
+  | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `contactPhone`, `contactFormUrl`, `contactFormKind`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |
   | `emails.subject`, `emails.body` (first write) | Draft — then never again |
   | email edits, `emails.status`, `approvedAt`, `approvedBy`, `copiedAt`, `sentAt`, `sentBy`, `emails.season` | The owner (UI) — or Import for history rows |
   | `sponsorships.*` | Import (2026-27 rows from the sheet), then members (UI) |
@@ -114,9 +118,10 @@ Three tables: `leads`, `emails`, `sponsorships`. Ids are app-generated opaque st
 - `leads.status`: `discovered | accepted | rejected` (no snooze). `leads.ownerEmail` null until accepted; imported leads start unowned.
 - `provenance` (`jsonb`): `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref, record? }` — `ref` = Places place_id, result URL, or sheet row; `record` = the API result's own title and excerpt (Discover only), the retrieved text Preview may quote when the site can't be read.
 - `previewBasis`: `fetched | metadata`. `contactSource`: `preview | hunt | manual`.
+- `contactFormKind`: `contact | donation` (donation = their own donation/sponsorship request page or portal, the preferred route). Set exactly when `contactFormUrl` is (check constraint).
 - `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row. History rows from Import have no subject or body. `emails.season` is written when the email is marked sent (`seasonOf(sentAt)`), or by Import for history rows (the workbook's season, even when its Date cell is blank).
 - `sponsorships`: `{ id, leadId, season, status: 'in_talks' | 'sponsor' | 'declined', note, updatedAt, updatedBy }`, unique on `(leadId, season)`.
-- Contact fields stay **flat on the lead**. No `contacts` table until hunt actually produces multiple keepable contacts per company.
+- Contact fields stay **flat on the lead**: one email, one phone, one form link. No `contacts` table until hunt actually produces multiple keepable contacts per company.
 - `acceptedAt`, `copiedAt`, `sentAt` are the metric timestamps — never backfilled.
 
 ## The spreadsheet (outreach history)
@@ -253,6 +258,8 @@ Add complexity only when a real need shows up — never in anticipation.
 8. **Renewals** — a past sponsor or a company contacted last season needs a different email from a cold one. A third template, or a flag on the existing two?
 9. **Hosting and the key** — the in-memory key gate needs a long-running server. If the TigerRacing system runs on serverless, the key needs a secret store, which breaks "never env-read". Decide when the host is known.
 10. **Host system identity** — what the TigerRacing system will hand `currentMember()`, and whether its people are keyed by email.
+
+11. **Form and portal leads** — Draft still refuses a sheet `Contact form` lead, and the copy flow says "paste into Gmail". Should a lead whose route is a contact form or a donation/sponsorship portal get a draft labelled "paste into their form" instead, with Mark sent meaning "submitted"? Decide with the `/drafts` UI for the new channels.
 
 ## Deferred (with revisit trigger)
 
