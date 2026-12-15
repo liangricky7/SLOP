@@ -1,16 +1,14 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { signInUrl, signOut as end } from '@/lib/auth';
 
 export async function signIn() {
   const h = await headers();
-  redirect(await signInUrl(h.get('origin') ?? `http://${h.get('host')}`));
+  redirect(await signInUrl(h.get('origin')!)); // Next requires Origin on every server action
 }
 
 export async function signOut() {
-  await end();
-  revalidatePath('/', 'layout');
+  await end(); // deleting the cookie re-renders the page
 }

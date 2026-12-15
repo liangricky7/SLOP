@@ -1,4 +1,5 @@
 import { createServerClient, type CookieMethodsServer } from '@supabase/ssr';
+import type { User } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
 
@@ -23,6 +24,12 @@ const members = () =>
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+
+/** A member = a confirmed Google account whose address is on ALLOWED_EMAILS (not a self-made email/password user). */
+function memberEmail(user: User | null): string | null {
+  const email = user?.email?.toLowerCase();
+  return email && user?.app_metadata?.provider === 'google' && user.email_confirmed_at && members().includes(email) ? email : null;
+}
 
 function supabase(cookieMethods: CookieMethodsServer) {
   return createServerClient(SUPABASE_URL!, SUPABASE_KEY!, { cookies: cookieMethods });
@@ -52,10 +59,9 @@ export async function currentMember(): Promise<Member | null> {
   }
   // getUser() checks the token with Supabase; never trust the cookie alone.
   const { data } = await (await fromCookies()).auth.getUser();
-  const email = data.user?.email?.toLowerCase();
-  if (!email || !members().includes(email)) return null;
-  const full = data.user?.user_metadata?.full_name;
-  return { email, name: typeof full === 'string' && full.trim() ? full.trim() : email.split('@')[0] };
+  const email = memberEmail(data.user);
+  if (!email) return null;
+  return { email, name: String(data.user?.user_metadata?.full_name || email.split('@')[0]) };
 }
 
 /** Where to send the browser to sign in with Google. */
@@ -73,7 +79,7 @@ export async function finishSignIn(code: string): Promise<'ok' | 'refused' | 'fa
   const client = await fromCookies();
   const { data, error } = await client.auth.exchangeCodeForSession(code);
   if (error || !data.user) return 'failed';
-  if (members().includes(data.user.email?.toLowerCase() ?? '')) return 'ok';
+  if (memberEmail(data.user)) return 'ok';
   await client.auth.signOut();
   return 'refused';
 }

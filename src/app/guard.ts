@@ -10,7 +10,7 @@ import { hasKey } from '@/lib/keys';
 export async function guard(): Promise<Member> {
   if (!hasKey()) throw new Error('SLOP is locked. Unlock it with the API key first.');
   const me = await currentMember();
-  if (!me) throw new Error('No member: put your email in ALLOWED_EMAILS in .env.local.');
+  if (!me) throw new Error('Not signed in as a member. Sign in again (or, before Google sign-in is set up, put your email in ALLOWED_EMAILS).');
   return me;
 }
 
