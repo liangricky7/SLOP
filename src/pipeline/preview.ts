@@ -2,7 +2,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
 import { ask, nullable, supported, type Ask } from '@/lib/anthropic';
-import { boot } from '@/lib/key-prompt';
+import { run } from '@/lib/key-prompt';
 import { cheap, pickEmail, type Renderer } from '@/lib/render';
 
 /**
@@ -10,7 +10,7 @@ import { cheap, pickEmail, type Renderer } from '@/lib/render';
  * fetch the site, regex a listed email, and have the model set category, relevance
  * and a one-line reason. No site → scored from the API record, marked `metadata`.
  *
- *   npx tsx --env-file=.env.local src/pipeline/preview.ts
+ *   npm run preview
  */
 
 const TASK = `Judge one company as a possible sponsor for LSU TigerRacing, using "Who we look for" in the team context.
@@ -31,8 +31,11 @@ type Lead = typeof leads.$inferSelect;
 export type Preview = { relevance: number; whyRelevant: string; category: string; previewBasis: 'fetched' | 'metadata'; previewEmail: string | null };
 
 /** Score one lead. Pure over its deps: no database writes. */
-export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'provenance'>, deps: { render: Renderer; ask: Ask }): Promise<Preview> {
-  const page = lead.website ? await deps.render.render(lead.website) : null;
+export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain' | 'provenance'>, deps: { render: Renderer; ask: Ask }): Promise<Preview> {
+  // No domain = no company site (a social or directory profile): don't fetch it.
+  const fetched = lead.website && lead.domain ? await deps.render.render(lead.website) : null;
+  // A login wall or a JavaScript-only shell says nothing about them: score from the API record instead.
+  const page = fetched && fetched.text.trim().length >= 200 ? fetched : null;
   const record = lead.provenance.record ?? '';
   const text = page ? page.text.slice(0, 6000) : '';
   const a = await deps.ask<{ category: string; relevance: number; why: string; evidence: string | null }>({
@@ -48,12 +51,11 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'proven
     whyRelevant: why,
     category: a.category.trim().slice(0, 40),
     previewBasis: page ? 'fetched' : 'metadata',
-    previewEmail: page ? pickEmail(page.emails) : null,
+    previewEmail: fetched ? pickEmail(fetched.emails) : null,
   };
 }
 
 async function main() {
-  await boot();
   const todo = await db.select().from(leads).where(and(eq(leads.status, 'discovered'), isNull(leads.relevance))).orderBy(asc(leads.discoveredAt));
   if (!todo.length) return console.log('Nothing to preview. Run discover first.');
   let done = 0;
@@ -72,11 +74,4 @@ async function main() {
   console.log(`\nPreviewed ${done} of ${todo.length}. They're waiting in /curate.`);
 }
 
-if (process.argv[1]?.endsWith('preview.ts')) {
-  main()
-    .then(() => process.exit(0))
-    .catch((e) => {
-      console.error(e instanceof Error ? e.message : e);
-      process.exit(1);
-    });
-}
+if (process.argv[1]?.endsWith('preview.ts')) run(main);

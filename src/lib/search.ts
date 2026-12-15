@@ -9,7 +9,6 @@ export type Hit = {
   source: 'places' | 'web';
   name: string | null; // Places: displayName. Web: null (a page title isn't a company name).
   website: string | null;
-  address: string | null;
   types: string[];
   title: string; // Places: displayName. Web: the page title.
   snippet: string; // Places: address + types. Web: Tavily's content excerpt.
@@ -51,7 +50,6 @@ export async function places(query: string): Promise<Hit[]> {
       source: 'places',
       name: p.displayName!.text,
       website: p.websiteUri ?? null,
-      address: p.formattedAddress ?? null,
       types: p.types ?? [],
       title: p.displayName!.text,
       snippet: [p.formattedAddress, (p.types ?? []).join(', ')].filter(Boolean).join(' · '),
@@ -72,14 +70,7 @@ export async function web(query: string): Promise<Hit[]> {
   return (body.results ?? []).map((r) => ({
     source: 'web',
     name: null,
-    website: (() => {
-      try {
-        return new URL(r.url).origin;
-      } catch {
-        return null;
-      }
-    })(),
-    address: null,
+    website: URL.canParse(r.url) ? new URL(r.url).origin : null,
     types: [],
     title: r.title,
     snippet: r.content,

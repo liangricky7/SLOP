@@ -8,7 +8,7 @@
 export function normalizeCompany(name: string): string {
   return name
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/['’.]/g, '')
@@ -21,13 +21,20 @@ export function normalizeCompany(name: string): string {
 // A profile page on one of these says nothing about the company's own domain.
 const NOT_A_COMPANY_SITE = new Set(['facebook.com', 'linkedin.com', 'instagram.com', 'x.com', 'twitter.com', 'yelp.com', 'google.com']);
 
-/** Bare hostname without `www.` or a trailing dot, or null when there's no usable company website. */
+/**
+ * The registrable domain (`locations.acme.com` → `acme.com`, `acme.co.uk` stays), or null
+ * when there's no usable company website. Subdomains are the same company.
+ */
 export function normalizeDomain(website: string | null | undefined): string | null {
   const raw = website?.trim().toLowerCase();
   if (!raw) return null;
   try {
     const host = new URL(raw.includes('://') ? raw : `http://${raw}`).hostname.replace(/^www\./, '').replace(/\.$/, '');
-    return host.includes('.') && ![...NOT_A_COMPANY_SITE].some((d) => host === d || host.endsWith(`.${d}`)) ? host : null;
+    const labels = host.split('.');
+    // ponytail: two labels, three under a country suffix like co.uk; a public-suffix list if that ever misfires.
+    const keep = labels.length > 2 && /^(co|com|org|net|ac|gov|edu)$/.test(labels.at(-2)!) && labels.at(-1)!.length === 2 ? 3 : 2;
+    const base = labels.slice(-keep).join('.');
+    return labels.length > 1 && !NOT_A_COMPANY_SITE.has(base) ? base : null;
   } catch {
     return null;
   }

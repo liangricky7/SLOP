@@ -10,7 +10,8 @@ const SCHOOL_TYPES = new Set(['school', 'primary_school', 'secondary_school', 'u
 const SCHOOL_NAME = /\b(university|college|school|academy|student|students|formula sae|fsae|racing team)\b/i;
 // Government and nonprofits: rarely sponsor student teams.
 const GOV_TYPES = new Set(['local_government_office', 'city_hall', 'courthouse', 'embassy', 'police', 'fire_station', 'post_office', 'church', 'place_of_worship', 'mosque', 'synagogue', 'hindu_temple']);
-const GOV_NAME = /\b(foundation|association|society|charity|ministry|ministries|church|department of|city of|parish of|county of|state of|united way)\b/i;
+// Foundation/Association/Society only as a nonprofit's name ("X Foundation", "Society of Y"), so "Foundation Repair" passes.
+const GOV_NAME = /\b(charity|ministry|ministries|church|department of|city of|parish of|county of|state of|united way)\b|\b(foundation|association|society)(\s+(of|for)\b|\W*$)/i;
 const NONPROFIT_TLD = /\.(edu|gov|mil|org)$|\.k12\./;
 
 /** Why this company is excluded, or null if it may be inserted. */
