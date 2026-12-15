@@ -35,5 +35,7 @@ test('review fixes: accents, apostrophes, initials, empty names, invalid dates',
   assert.throws(() => identityOf('!!!'));
   assert.equal(normalizeDomain('acme.com.'), 'acme.com');
   assert.equal(normalizeDomain('https://www.facebook.com/acmeinc'), null);
+  for (const w of ['m.facebook.com/acme', 'business.facebook.com/acme', 'sites.google.com/view/acme']) assert.equal(normalizeDomain(w), null);
+  assert.equal(normalizeCompany('Acme & Co.'), 'acme');
   assert.throws(() => seasonOf(new Date('not a date')));
 });

@@ -4,11 +4,9 @@
  * re-pays to find them.
  */
 
-const SUFFIX = /\s+(inc|llc|co|corp|ltd)$/;
-
-/** Lowercase, accents folded, `&` → `and`, punctuation stripped, trailing Inc/LLC/Co/Corp/Ltd dropped. */
+/** Lowercase, accents folded, `&` → `and`, punctuation stripped, trailing Inc/LLC/Co/Corp/Ltd (and `& Co`) dropped. */
 export function normalizeCompany(name: string): string {
-  let s = name
+  return name
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -16,9 +14,8 @@ export function normalizeCompany(name: string): string {
     .replace(/['’.]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
-  while (SUFFIX.test(s)) s = s.replace(SUFFIX, '').trim();
-  return s;
+    .trim()
+    .replace(/(\s(and\s)?(inc|llc|co|corp|ltd))+$/, '');
 }
 
 // A profile page on one of these says nothing about the company's own domain.
@@ -30,7 +27,7 @@ export function normalizeDomain(website: string | null | undefined): string | nu
   if (!raw) return null;
   try {
     const host = new URL(raw.includes('://') ? raw : `http://${raw}`).hostname.replace(/^www\./, '').replace(/\.$/, '');
-    return host.includes('.') && !NOT_A_COMPANY_SITE.has(host) ? host : null;
+    return host.includes('.') && ![...NOT_A_COMPANY_SITE].some((d) => host === d || host.endsWith(`.${d}`)) ? host : null;
   } catch {
     return null;
   }
