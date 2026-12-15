@@ -195,8 +195,8 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
 - Buttons name their effect and keep that name throughout.
 
-**`/companies`** — the year-over-year record. Every company in the store, whatever its pipeline status. Read-mostly.
-- One row per company: name, category, pipeline status, owner, and **one column per season** (newest first) showing contact status and sponsor status in words.
+**`/companies`** — the year-over-year record. Read-mostly. Two tabs: **Following** (default: accepted companies, the ones members care about; the shown season and the one before) and **All companies** (the archive: every company in the store, whatever its pipeline status, every season). Two views: a compact **Table** (one line per company) and a **Board** (a column per sponsor status in the shown season).
+- One row per company: name, owner, pipeline status (archive only), and one column per season (newest first) showing contact status and sponsor status in words.
 - A **season picker** (default: current season) drives the summary counts — contacted, replied, sponsors, declined, not contacted — and each count is a filter.
 - Filter by contact status, sponsor status, pipeline status and owner; search by name; sort by name, last contacted, or sponsor status; group by sponsor status or contact status.
 - Sponsor status is editable inline per season (writes `sponsorships`, records who). Contact status is not editable — it's derived from emails.
