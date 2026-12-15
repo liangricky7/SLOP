@@ -9,12 +9,15 @@ export type Contact = {
   name: string | null;
   role: string | null;
   email: string | null;
-  confidence: 'found' | 'guessed' | 'none';
+  confidence: 'found' | 'guessed' | 'none'; // the email's
   source: 'preview' | 'hunt';
+  phone: string | null;
+  formUrl: string | null;
+  formKind: 'contact' | 'donation' | null;
 };
 type Deps = { render: Renderer; ask: Ask; stillAccepted: () => Promise<boolean> };
 
-const NONE: Contact = { name: null, role: null, email: null, confidence: 'none', source: 'hunt' };
+const NONE: Contact = { name: null, role: null, email: null, confidence: 'none', source: 'hunt', phone: null, formUrl: null, formKind: null };
 const MAX_SUBPAGES = 3;
 
 /**
@@ -34,7 +37,8 @@ export async function climb(lead: { website: string | null; previewEmail: string
   if (!home) return 'unreachable'; // a timeout or 503 today must not become a permanent Dead End
   const pages = [home];
   let email = pickEmail(home.emails, home.url);
-  if (email) return { ...NONE, email, confidence: 'found' };
+  const done = (c: Partial<Contact>): Contact => ({ ...NONE, ...channels(pages), ...c }); // keep any phone or form read so far
+  if (email) return done({ email, confidence: 'found' });
 
   // 2. Obvious contact/about/team pages on the same site.
   for (const url of contactPages(home)) {
@@ -42,7 +46,7 @@ export async function climb(lead: { website: string | null; previewEmail: string
     const page = await deps.render.render(url);
     if (!page) continue;
     pages.push(page);
-    if ((email = pickEmail(page.emails, page.url))) return { ...NONE, email, confidence: 'found' };
+    if ((email = pickEmail(page.emails, page.url))) return done({ email, confidence: 'found' });
   }
 
   // 3. Only now (no address anywhere): ask the model to read the pages for a person.
@@ -62,10 +66,10 @@ export async function climb(lead: { website: string | null; previewEmail: string
   const name = onPage(found.name);
   const role = name ? onPage(found.role) : null;
   const written = found.email?.toLowerCase();
-  if (written && pickEmail([written], home.url) && findEmails(all).includes(written)) return { ...NONE, name, role, email: written, confidence: 'found' };
+  if (written && pickEmail([written], home.url) && findEmails(all).includes(written)) return done({ name, role, email: written, confidence: 'found' });
   const guess = name && guessEmail(name, normalizeDomain(lead.website));
-  if (guess) return { ...NONE, name, role, email: guess, confidence: 'guessed' };
-  return { ...NONE, name, role };
+  if (guess) return done({ name, role, email: guess, confidence: 'guessed' });
+  return done({ name, role });
 }
 
 const EXTRACT = `You read a company's own web pages for LSU TigerRacing, which is looking for one person to email about sponsoring the team.
@@ -81,7 +85,25 @@ const PERSON = {
 };
 
 
-const CONTACTISH = /contact|about|team|staff|people|leadership|sponsor|partner|community|giving/i;
+const CONTACTISH = /contact|about|team|staff|people|leadership|sponsor|partner|community|giving|donat|charit|grant/i;
+// A company's own route for donation or sponsorship asks: a request or giving page on its own site, or a giving portal it links to.
+const DONATION = /(donation|sponsorship|giving|grant)s?[\s_-]*(request|application|form|inquir)|request(ing)?[\s_-]*(for[\s_-]*)?(a[\s_-]*)?(donation|sponsorship)|(community|corporate|charitable)[\s_-]*giving/i;
+const PORTAL = /(^|\.)(benevity\.(org|com)|cybergrants\.com|yourcause\.com|submittable\.com|smapply\.(io|org|ca)|fluxx\.io)$/i;
+
+/**
+ * Phone and form channels written on the pages read so far (all on the company's site).
+ * A donation/sponsorship request link beats a contact form: it's the route they asked for.
+ */
+export function channels(pages: Page[]): Pick<Contact, 'phone' | 'formUrl' | 'formKind'> {
+  const phone = pages.flatMap((p) => p.phones)[0] ?? null;
+  // Wording only counts on their own site: a link to the United Way's donation page isn't this company's route.
+  const ask = pages
+    .flatMap((p) => p.links.map((l) => ({ ...l, own: normalizeDomain(l.href) === normalizeDomain(p.url) })))
+    .find((l) => PORTAL.test(new URL(l.href).hostname) || (l.own && (DONATION.test(l.text) || DONATION.test(new URL(l.href).pathname))));
+  if (ask) return { phone, formUrl: ask.href.split('#')[0], formKind: 'donation' };
+  const form = pages.find((p) => p.hasForm);
+  return { phone, formUrl: form?.url ?? null, formKind: form ? 'contact' : null };
+}
 
 /** Up to three same-site pages whose link or URL looks like contact/about/team, contact pages first. */
 export function contactPages(home: Page): string[] {
@@ -119,9 +141,20 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
   if (c === 'unreachable') return { ok: false, message: 'Couldn’t read their website just now. Try again later, or enter a contact by hand.' };
   const rows = await db
     .update(leads)
-    .set({ contactName: c.name, contactRole: c.role, contactEmail: c.email, contactConfidence: c.confidence, contactSource: c.source, huntedAt: new Date() })
+    .set({
+      contactName: c.name,
+      contactRole: c.role,
+      contactEmail: c.email,
+      contactConfidence: c.confidence,
+      contactSource: c.source,
+      contactPhone: c.phone,
+      contactFormUrl: c.formUrl,
+      contactFormKind: c.formKind,
+      huntedAt: new Date(),
+    })
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), isNull(leads.huntedAt)))
     .returning({ id: leads.id });
   if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
-  return { ok: true, message: { found: 'Found a contact on their site.', guessed: 'Guessed an address from a name on their site.', none: 'Dead end: no contact on their site.' }[c.confidence] };
+  const none = c.phone || c.formUrl ? 'No email, but found another way to reach them on their site.' : 'Dead end: no contact on their site.';
+  return { ok: true, message: { found: 'Found a contact on their site.', guessed: 'Guessed an address from a name on their site.', none }[c.confidence] };
 }

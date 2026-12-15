@@ -1,8 +1,8 @@
 import * as cheerio from 'cheerio';
 import { normalizeDomain } from '@/db/normalize';
 
-/** What a stage gets back from a page: its readable text, its links, and any email addresses on it. */
-export type Page = { url: string; text: string; links: { href: string; text: string }[]; emails: string[] };
+/** What a stage gets back from a page: its readable text, its links, any email addresses and phone numbers on it, and whether it has a message form. */
+export type Page = { url: string; text: string; links: { href: string; text: string }[]; emails: string[]; phones: string[]; hasForm: boolean };
 
 /**
  * The renderer port. Every page fetch in the pipeline goes through one of these;
@@ -70,6 +70,18 @@ export function parse(url: string, html: string): Page {
       }
     })
     .get();
+  const tels = $('a[href^="tel:"]')
+    .map((_, a) => {
+      const raw = ($(a).attr('href') ?? '').slice(4).split(/[,;]/)[0]; // drop extensions and pauses
+      try {
+        return decodeURIComponent(raw).trim();
+      } catch {
+        return raw.trim();
+      }
+    })
+    .get();
+  // A message box: a form with a textarea (not search or newsletter), or an embedded third-party form.
+  const hasForm = $('form:not([role="search"]) textarea').length > 0 || $('iframe[src]').filter((_, f) => FORM_HOST.test($(f).attr('src') ?? '')).length > 0;
   $('script, style, noscript, svg, template').remove();
   // .text() glues neighbouring elements together ("info@acme.com<br>Baton" -> "info@acme.combaton"): space them first.
   $('br').replaceWith(' ');
@@ -86,7 +98,23 @@ export function parse(url: string, html: string): Page {
     .get()
     .filter((l): l is Page['links'][number] => !!l && /^https?:/.test(l.href));
   const text = $('body').text().replace(/\s+/g, ' ').trim();
-  return { url, text, links, emails: findEmails(`${mailtos.join(' ')} ${text}`) };
+  return { url, text, links, emails: findEmails(`${mailtos.join(' ')} ${text}`), phones: findPhones(tels, text), hasForm };
+}
+
+const FORM_HOST = /docs\.google\.com\/forms|forms\.gle|jotform|typeform|hsforms|formstack|cognitoforms|forms\.office\.com|wufoo/i;
+// North American numbers with separators, so order numbers and zip+4 don't read as phones.
+const PHONE = /(?:\+?1[\s.-]?)?(?:\([2-9]\d{2}\)\s?|\b[2-9]\d{2}[\s.-])[2-9]\d{2}[\s.-]\d{4}\b/g;
+
+/** Distinct phone numbers: tel: links first, then numbers written on the page, as written. Fax lines are skipped. */
+function findPhones(tels: string[], text: string): string[] {
+  const written = [...text.matchAll(PHONE)].filter((m) => !/fax/i.test(text.slice(Math.max(0, m.index - 25), m.index + m[0].length + 8))).map((m) => m[0].trim());
+  const seen = new Set<string>();
+  return [...tels, ...written].filter((p) => {
+    const digits = p.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+    if (digits.length !== 10 || seen.has(digits)) return false;
+    seen.add(digits);
+    return true;
+  });
 }
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;

@@ -78,7 +78,7 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
   );
 }
 
-type Known = { name: string | null; role: string | null; email: string | null; confidence: string | null };
+type Known = { name: string | null; role: string | null; email: string | null; confidence: string | null; phone: string | null; formUrl: string | null; formKind: string | null };
 export function ContactForm({ leadId, known }: { leadId: string; known: Known }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
@@ -93,7 +93,7 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
         <select name="confidence" defaultValue={known.confidence ?? 'guessed'} className={field}>
           <option value="found">Found it on their own site</option>
           <option value="guessed">Guessed (e.g. first.last@): may bounce</option>
-          <option value="none">No usable contact</option>
+          <option value="none">No usable email</option>
         </select>
       </label>
       <label className={label}>
@@ -107,6 +107,26 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
           Role <span className="font-normal text-muted">(optional)</span>
         </span>
         <input name="role" defaultValue={known.role ?? ''} className={field} />
+      </label>
+      <label className={label}>
+        <span>
+          Phone <span className="font-normal text-muted">(optional)</span>
+        </span>
+        <input name="phone" type="tel" defaultValue={known.phone ?? ''} className={field} />
+      </label>
+      <span />
+      <label className={label}>
+        <span>
+          Web form link <span className="font-normal text-muted">(optional)</span>
+        </span>
+        <input name="formUrl" type="url" defaultValue={known.formUrl ?? ''} className={field} />
+      </label>
+      <label className={label}>
+        What the form is for
+        <select name="formKind" defaultValue={known.formKind ?? 'contact'} className={field}>
+          <option value="contact">General contact form</option>
+          <option value="donation">Donation or sponsorship requests</option>
+        </select>
       </label>
       <span className="col-span-full flex items-center gap-3">
         <button disabled={pending} aria-busy={pending} className={primary}>
