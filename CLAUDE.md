@@ -154,7 +154,7 @@ Members sign in so gate decisions and ownership have a name on them. **The sign-
 
 - Dev: Supabase Auth with Google OAuth, via `@supabase/ssr`, **server-side only**. Allowed members = the comma-separated `ALLOWED_EMAILS` in `.env.local`; anyone else is refused after sign-in.
 - All of it lives in `src/lib/auth.ts` plus the callback route `src/app/auth/callback/route.ts`. Nothing else imports Supabase Auth. No roles, no invites, no profile pages, no member table.
-- The root layout checks `currentMember()` per request (after the key gate), so sign-in covers every route.
+- The root layout checks `currentMember()` per request (after the key gate) to show the sign-in screen; the data-layer guard enforces it, as for the key.
 - Batch scripts run as the person at the terminal and record no member; their provenance is enough.
 
 ## API key gate
@@ -163,7 +163,7 @@ Members sign in so gate decisions and ownership have a name on them. **The sign-
 
 - `src/lib/keys.ts` — holds the key on `globalThis` (survives HMR) and **deletes `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` from `process.env` at load**, so a stray `.env.local` entry or `ant auth login` profile can't satisfy the gate.
 - `src/lib/anthropic.ts` — builds a client per call with an explicit `apiKey`. **Never cache the client in a module singleton** (it outlives `clearKey()`).
-- `src/app/layout.tsx` — checks `hasKey()` per request in the root layout, so the gate covers every route.
+- `src/app/layout.tsx` — checks `hasKey()` per request and shows the gate instead of the UI. **That is the UI only**: a Next layout doesn't stop pages or server actions from running or from sending data. Every data read and every server action calls one guard in the data layer that requires the key (and, once sign-in exists, the member) before touching the database.
 - `src/lib/key-prompt.ts` — `boot()` prompts on a TTY with echo off; refuses piped stdin (shell history).
 
 Each process holds its own key — the Next server and each tsx run prompt separately. On a shared server the first member to unlock it unlocks it for everyone until restart. This only works on a **long-running** Node server, not serverless (see open questions). Tavily / Google Places keys, `DATABASE_URL` and the Supabase Auth keys stay in `.env.local`.
@@ -201,7 +201,7 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 
 TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily or Brave · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
 
-Verified 2026-08: Next.js 16.3.0, Drizzle 0.45.2. Pin everything in `package.json` at scaffold time, including `postgres` and `@supabase/ssr`; it's the source of truth after that.
+Pinned at scaffold (2026-12): Next.js 16.5.1, React 19.3.1, TypeScript 7.0.2, Tailwind 4.3.5, Drizzle 0.45.4, postgres 4.3.0. `package.json` is the source of truth; pin `@supabase/ssr` exactly when it's added.
 
 Supabase free tier is enough for this data size, but **free projects pause after about a week idle** and the team works in bursts — check current terms, and expect to unpause or pay for a Pro project. Backup = `pg_dump` before anything risky.
 

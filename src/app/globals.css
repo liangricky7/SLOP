@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --color-tiger: #461d7c;
+  --color-tiger-tint: #f1ecf8;
+  --color-gold: #fdd023;
+}
+
+/* One visible focus style everywhere: gold ring outlined in purple. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-gold), 0 0 0 4px var(--color-tiger);
+}
