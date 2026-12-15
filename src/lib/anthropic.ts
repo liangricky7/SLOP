@@ -16,8 +16,8 @@ export function anthropic(): Anthropic {
   return new Anthropic({ apiKey: requireKey(), baseURL: 'https://api.anthropic.com' });
 }
 
-/** Haiku 4.5 -- bulk grunt work: query planning, relevance scoring, contact extraction. */
-export const BULK_MODEL = 'claude-haiku-4-5';
-
-/** Sonnet 5 -- email drafting. */
-export const DRAFT_MODEL = 'claude-sonnet-5';
+/**
+ * Haiku 5.5 -- every stage: query planning, relevance scoring, contact extraction, the draft hook.
+ * It thinks by default and thinking bills as output: call it with `thinking: { type: 'disabled' }`.
+ */
+export const MODEL = 'claude-haiku-5-5';
