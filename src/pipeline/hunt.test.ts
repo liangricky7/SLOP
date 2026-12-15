@@ -105,6 +105,8 @@ test('phone only: a tel link or a written number makes the lead reachable, not a
   const c = (await climb(lead, { render: w.render, ask: nobody, stillAccepted: yes })) as Contact;
   assert.deepEqual(c, { name: null, role: null, email: null, confidence: 'none', source: 'hunt', phone: '+12255550100', formUrl: null, formKind: null });
   assert.deepEqual(parse('https://a.com/', '<p>Order 12345678901, zip 70803-1234. Phone 225.555.0101</p>').phones, ['225.555.0101']);
+  assert.deepEqual(parse('https://a.com/', '<p>225-555-0199 (fax)</p><a href="tel:%2B1%20225-555-0102,12">Call</a>').phones, ['+1 225-555-0102']);
+  assert.equal(parse('https://a.com/', '<form role="search"><textarea></textarea></form>').hasForm, false);
 });
 
 test('contact form: a same-site page with a message box is recorded as a contact form', async () => {
@@ -133,4 +135,5 @@ test('donation portal: a request page or giving portal beats a contact form, and
   ];
   assert.deepEqual(channels(pages), { phone: null, formUrl: 'https://acme.com/community/donation-requests', formKind: 'donation' });
   assert.equal(channels([parse('https://acme.com/', '<a href="/sponsors">Our sponsorships of local teams</a>')]).formKind, null, 'a brag page is not a request route');
+  assert.equal(channels([parse('https://acme.com/', '<a href="https://www.unitedway.org/donation-request">United Way</a>')]).formKind, null, 'another organisation’s request page is not theirs');
 });

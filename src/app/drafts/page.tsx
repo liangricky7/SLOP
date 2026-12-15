@@ -268,16 +268,10 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         )}
         {(l.contactPhone || l.contactFormUrl) && (
           <p className="flex flex-col gap-1 text-[14px]">
-            {l.contactFormKind === 'donation' && (
+            {l.contactFormUrl && (
               <span>
-                <strong>They take sponsorship/donation requests here (use this first):</strong>{' '}
-                <a href={l.contactFormUrl!} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
-              </span>
-            )}
-            {l.contactFormKind === 'contact' && (
-              <span>
-                Contact form:{' '}
-                <a href={l.contactFormUrl!} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
+                {l.contactFormKind === 'donation' ? <strong>They take sponsorship/donation requests here (use this first):</strong> : 'Contact form:'}{' '}
+                <a href={l.contactFormUrl} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
               </span>
             )}
             {l.contactPhone && <span>Phone: <span className="font-mono">{l.contactPhone}</span></span>}

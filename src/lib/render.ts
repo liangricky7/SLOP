@@ -71,10 +71,17 @@ export function parse(url: string, html: string): Page {
     })
     .get();
   const tels = $('a[href^="tel:"]')
-    .map((_, a) => ($(a).attr('href') ?? '').slice(4).replace(/%20/g, ' ').trim())
+    .map((_, a) => {
+      const raw = ($(a).attr('href') ?? '').slice(4).split(/[,;]/)[0]; // drop extensions and pauses
+      try {
+        return decodeURIComponent(raw).trim();
+      } catch {
+        return raw.trim();
+      }
+    })
     .get();
   // A message box: a form with a textarea (not search or newsletter), or an embedded third-party form.
-  const hasForm = $('form textarea').length > 0 || $('iframe[src]').filter((_, f) => FORM_HOST.test($(f).attr('src') ?? '')).length > 0;
+  const hasForm = $('form:not([role="search"]) textarea').length > 0 || $('iframe[src]').filter((_, f) => FORM_HOST.test($(f).attr('src') ?? '')).length > 0;
   $('script, style, noscript, svg, template').remove();
   // .text() glues neighbouring elements together ("info@acme.com<br>Baton" -> "info@acme.combaton"): space them first.
   $('br').replaceWith(' ');
@@ -96,11 +103,11 @@ export function parse(url: string, html: string): Page {
 
 const FORM_HOST = /docs\.google\.com\/forms|forms\.gle|jotform|typeform|hsforms|formstack|cognitoforms|forms\.office\.com|wufoo/i;
 // North American numbers with separators, so order numbers and zip+4 don't read as phones.
-const PHONE = /(?:\+?1[\s.-]?)?(?:\(\d{3}\)\s?|\b\d{3}[\s.-])\d{3}[\s.-]\d{4}\b/g;
+const PHONE = /(?:\+?1[\s.-]?)?(?:\([2-9]\d{2}\)\s?|\b[2-9]\d{2}[\s.-])[2-9]\d{2}[\s.-]\d{4}\b/g;
 
 /** Distinct phone numbers: tel: links first, then numbers written on the page, as written. Fax lines are skipped. */
-export function findPhones(tels: string[], text: string): string[] {
-  const written = [...text.matchAll(PHONE)].filter((m) => !/fax/i.test(text.slice(Math.max(0, m.index - 15), m.index))).map((m) => m[0].trim());
+function findPhones(tels: string[], text: string): string[] {
+  const written = [...text.matchAll(PHONE)].filter((m) => !/fax/i.test(text.slice(Math.max(0, m.index - 25), m.index + m[0].length + 8))).map((m) => m[0].trim());
   const seen = new Set<string>();
   return [...tels, ...written].filter((p) => {
     const digits = p.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
