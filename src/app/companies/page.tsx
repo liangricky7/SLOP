@@ -214,7 +214,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
                       <tr key={c.id} className="hover:bg-zinc-50">
                         <th scope="row" className="border-b border-zinc-100 px-3 py-2.5 text-left align-top font-normal">
                           <span className="block font-semibold">{c.name}</span>
-                          <Site website={c.website} domain={c.domain} className="text-xs text-tiger hover:underline" />
+                          <Site website={c.website} domain={c.domain} className="text-xs" />
                         </th>
                         <td className="border-b border-zinc-100 px-3 py-2.5 align-top text-xs">
                           <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-zinc-600' : ''}>{PIPELINE[c.status]}</span>
