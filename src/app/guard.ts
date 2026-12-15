@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { currentMember, type Member } from '@/lib/auth';
 import { hasKey } from '@/lib/keys';
 
@@ -12,3 +13,6 @@ export async function guard(): Promise<Member> {
   if (!me) throw new Error('No member: put your email in ALLOWED_EMAILS in .env.local.');
   return me;
 }
+
+/** A rejection can be undone only by whoever made it, and only this long after (SQL, compared with rejected_at). */
+export const UNDO_WINDOW = sql`now() - interval '10 minutes'`;
