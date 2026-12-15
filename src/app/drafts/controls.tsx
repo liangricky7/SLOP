@@ -55,7 +55,8 @@ export function RejectLead({ leadId, view }: { leadId: string; view: string }) {
   );
 }
 
-export function ContactForm({ leadId }: { leadId: string }) {
+type Known = { name: string | null; role: string | null; email: string | null };
+export function ContactForm({ leadId, known }: { leadId: string; known: Known }) {
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
   const field = 'h-9 w-full rounded-md border border-zinc-300 bg-white px-2.5 text-sm';
@@ -63,19 +64,19 @@ export function ContactForm({ leadId }: { leadId: string }) {
     <form action={(fd) => start(async () => setR(await attempt(saveContact(leadId, fd))))} className="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-4">
       <label className={label}>
         Name
-        <input name="name" placeholder="Optional" className={field} />
+        <input name="name" defaultValue={known.name ?? ''} placeholder="Optional" className={field} />
       </label>
       <label className={label}>
         Role
-        <input name="role" placeholder="Optional" className={field} />
+        <input name="role" defaultValue={known.role ?? ''} placeholder="Optional" className={field} />
       </label>
       <label className={label}>
         Email
-        <input name="email" type="email" className={field} />
+        <input name="email" type="email" defaultValue={known.email ?? ''} className={field} />
       </label>
       <label className={label}>
         How sure?
-        <select name="confidence" defaultValue="found" className={field}>
+        <select name="confidence" defaultValue="guessed" className={field}>
           <option value="found">Found on their site</option>
           <option value="guessed">Guessed</option>
           <option value="none">No usable contact</option>
@@ -138,10 +139,16 @@ export function DraftEditor({ draft }: { draft: Draft }) {
           disabled={pending || draft.status !== 'approved' || dirty}
           onClick={() =>
             run(async () => {
-              // Record the copy first: an unrecorded copy is invisible to Take over.
+              // Record the copy first: an unrecorded copy is invisible to Take over. Copy the text the
+              // server says was approved, not this tab's, which may be stale.
               const res = await markCopied(draft.id);
-              if (res.ok) await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
-              return res;
+              if (!res.ok || !res.text) return res;
+              try {
+                await navigator.clipboard.writeText(res.text);
+                return res;
+              } catch {
+                return { ok: false, message: 'Copy recorded, but the browser blocked the clipboard. Select the text above and copy it by hand.' };
+              }
             })
           }
           className={gold}

@@ -23,7 +23,16 @@ export default async function Companies({ searchParams }: { searchParams: Promis
   ]);
   const seasons = seasonsIn(h);
   const season = seasons.includes(get('season')) ? get('season') : currentSeason();
-  const [q, fContact, fSponsor, fPipe, fOwner, sort, group] = ['q', 'contact', 'sponsor', 'pipeline', 'owner', 'sort', 'group'].map(get);
+  // Unknown values (hand-edited or stale URLs) mean "any", so the selects and the rows agree.
+  const pick = (k: string, ok: readonly string[]) => (ok.includes(get(k)) ? get(k) : '');
+  const q = get('q').trim();
+  const fContact = pick('contact', ['none', 'contacted', 'replied']);
+  const fSponsor = pick('sponsor', SPONSOR_ORDER);
+  const fPipe = pick('pipeline', Object.keys(PIPELINE));
+  const fOwner = pick('owner', ['me', 'none']);
+  const sort = pick('sort', ['last', 'sponsor']);
+  const group = pick('group', ['sponsor', 'contact']);
+  const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
   const now = (id: string) => at(h, id, season);
 
   // Counts cover companies the team has dealt with: a discovered lead with no history isn't "not contacted" yet.
@@ -45,7 +54,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
   const rows = all
     .filter((c) => {
       const { contact, sponsor } = now(c.id);
-      if (q && !c.name.toLowerCase().includes(q.toLowerCase())) return false;
+      if (q && !fold(c.name).includes(fold(q))) return false;
       if (fContact === 'contacted' ? contact === 'none' : fContact && contact !== fContact) return false;
       if (fContact === 'none' && c.status === 'discovered' && !h.has(c.id)) return false; // same rule as the count
       if (fSponsor && sponsor !== fSponsor) return false;
@@ -67,14 +76,19 @@ export default async function Companies({ searchParams }: { searchParams: Promis
 
   const groups =
     group === 'sponsor' ? SPONSOR_ORDER.map((k) => ({ title: `${SPONSOR_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).sponsor === k) }))
-    : group === 'contact' ? CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k) }))
+    : group === 'contact'
+      ? [
+          // Same rule as the Not contacted count: a discovered lead with no history hasn't been dealt with yet.
+          ...CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k && (k !== 'none' || c.status !== 'discovered' || h.has(c.id))) })),
+          { title: 'Discovered, not reviewed yet', rows: rows.filter((c) => c.status === 'discovered' && !h.has(c.id)) },
+        ]
     : [{ title: '', rows }];
 
   const select = 'h-8 rounded-md border border-zinc-300 bg-white px-2 text-[13px] font-normal text-zinc-900';
 
   return (
     <main className="flex flex-col gap-4 px-8 py-6">
-      {/* keyed by the query, so the selects show the URL's filters after a count is clicked */}
+      {/* keyed by the query, so the selects show the URL's filters after a count is clicked (FilterForm puts focus back) */}
       <FilterForm key={new URLSearchParams(p as Record<string, string>).toString()}>
         <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="text-xl font-bold">Companies</h1>
@@ -174,7 +188,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
 
       {all.length === 0 ? (
         <Empty>
-          No companies yet. Import the team&apos;s workbook in a terminal: <code className="rounded bg-zinc-100 px-1.5 py-0.5">npm run import-sheet</code>
+          No companies yet. Find some in a terminal with <code className="rounded bg-zinc-100 px-1.5 py-0.5">npm run discover</code> (the workbook import isn&apos;t merged yet).
         </Empty>
       ) : rows.length === 0 ? (
         <Empty>

@@ -53,7 +53,7 @@ async function fromCookies() {
 export async function currentMember(): Promise<Member | null> {
   if (!signInReady) {
     // ponytail: stand-in until the Supabase Auth env is set: the first ALLOWED_EMAILS entry is "you",
-    // one person per server. Safe only because the dev server listens on localhost.
+    // one person per server. refreshSession refuses non-local hosts, so a DNS-rebinding page can't be "you".
     const email = members()[0];
     return email ? { email, name: email.split('@')[0] } : null;
   }
@@ -91,7 +91,11 @@ export async function signOut(): Promise<void> {
 /** Runs in src/proxy.ts on every page request: refreshes an expiring session into the response's cookies. */
 export async function refreshSession(request: NextRequest): Promise<NextResponse> {
   let response = NextResponse.next({ request });
-  if (!signInReady) return response;
+  if (!signInReady) {
+    // The stand-in trusts whoever asks, so only this machine may ask (blocks DNS rebinding: evil.test → 127.0.0.1).
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.get('host') ?? '');
+    return local ? response : new NextResponse('SLOP answers only on localhost until Google sign-in is set up.', { status: 403 });
+  }
   await supabase({
     getAll: () => request.cookies.getAll(),
     setAll: (list, headers) => {

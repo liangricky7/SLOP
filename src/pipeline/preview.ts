@@ -51,7 +51,7 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain
     whyRelevant: why,
     category: a.category.trim().slice(0, 40),
     previewBasis: page ? 'fetched' : 'metadata',
-    previewEmail: fetched ? pickEmail(fetched.emails) : null,
+    previewEmail: fetched ? pickEmail(fetched.emails, fetched.url) : null,
   };
 }
 

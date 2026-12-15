@@ -1,10 +1,10 @@
 'use server';
 
-import { and, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { CONFIDENCE, emails, leads } from '@/db/schema';
-import { currentSeason, seasonOf } from '@/db/season';
+import { seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
 import { hunt } from '@/pipeline/hunt';
@@ -18,22 +18,29 @@ const done = (message: string): Result => {
   return { ok: true, message };
 };
 
+/** Leads with a copied-but-unmarked draft: it may already be in the company's inbox (one voice). */
+const copiedUnresolved = () => db.select({ id: emails.leadId }).from(emails).where(and(eq(emails.status, 'approved'), isNotNull(emails.copiedAt)));
+
 /** Make the lead yours. Conditional on the owner you saw, so two members can't both take it. */
 export async function takeOver(leadId: string, seenOwner: string | null): Promise<Result> {
   const me = await guard();
-  const rows = await db
-    .update(leads)
-    .set({ ownerEmail: me.email })
-    .where(
-      and(
-        eq(leads.id, leadId),
-        eq(leads.status, 'accepted'),
-        seenOwner ? eq(leads.ownerEmail, seenOwner) : isNull(leads.ownerEmail),
-        // One voice: a copied-but-unmarked draft may already be in the company's inbox.
-        notInArray(leads.id, db.select({ id: emails.leadId }).from(emails).where(and(eq(emails.status, 'approved'), isNotNull(emails.copiedAt)))),
-      ),
-    )
-    .returning({ hunted: leads.huntedAt });
+  const rows = await db.transaction(async (tx) => {
+    const taken = await tx
+      .update(leads)
+      .set({ ownerEmail: me.email })
+      .where(
+        and(
+          eq(leads.id, leadId),
+          eq(leads.status, 'accepted'),
+          seenOwner ? eq(leads.ownerEmail, seenOwner) : isNull(leads.ownerEmail),
+          notInArray(leads.id, copiedUnresolved()),
+        ),
+      )
+      .returning({ hunted: leads.huntedAt });
+    // The previous owner's uncopied draft is signed by them and was approved by them: it goes, so yours passes gate 2 yourself.
+    if (taken.length) await tx.delete(emails).where(and(eq(emails.leadId, leadId), inArray(emails.status, ['drafted', 'approved']), isNull(emails.copiedAt)));
+    return taken;
+  });
   if (!rows.length) {
     const [copied] = await db.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), eq(emails.status, 'approved'), isNotNull(emails.copiedAt)));
     if (copied) return { ok: false, message: `${seenOwner ?? 'Someone'} copied a draft and hasn't marked it sent. Ask them to resolve it first.` };
@@ -41,7 +48,7 @@ export async function takeOver(leadId: string, seenOwner: string | null): Promis
     return { ok: false, message: now?.status !== 'accepted' ? 'This lead is no longer accepted.' : `Already taken by ${now.owner ?? 'nobody'}. Refresh to see it.` };
   }
   if (!rows[0].hunted) huntLater(leadId); // how imported leads, which skip Curate, get hunted
-  return done(`${seenOwner ? `Took over from ${seenOwner}. It's yours now.` : "It's yours now."}${rows[0].hunted ? '' : ' Looking for a contact on their site.'}`);
+  return done(`${seenOwner ? `Took over from ${seenOwner}; their unsent draft was deleted. It's yours now.` : "It's yours now."}${rows[0].hunted ? '' : ' Looking for a contact on their site.'}`);
 }
 
 /** Send an accepted lead to the graveyard. Only its owner, or anyone while it's unowned. */
@@ -50,9 +57,11 @@ export async function rejectLead(leadId: string): Promise<Result> {
   const rows = await db
     .update(leads)
     .set({ status: 'rejected', rejectedAt: new Date(), rejectedBy: me.email })
-    .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), or(isNull(leads.ownerEmail), eq(leads.ownerEmail, me.email))))
+    .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), or(isNull(leads.ownerEmail), eq(leads.ownerEmail, me.email)), notInArray(leads.id, copiedUnresolved())))
     .returning({ id: leads.id });
-  return rows.length ? done('Rejected. It won’t come back after this.') : { ok: false, message: 'Not rejected: someone else owns it or already decided.' };
+  return rows.length
+    ? done('Rejected. It won’t come back after this.')
+    : { ok: false, message: 'Not rejected: someone else owns it, it was already decided, or a copied draft is waiting to be marked sent.' };
 }
 
 /** The immediate undo, and the only way back from a rejection: yours, within the window. */
@@ -73,7 +82,7 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
   const confidence = text('confidence');
   const email = text('email');
   if (!(CONFIDENCE as readonly string[]).includes(confidence ?? '')) return { ok: false, message: 'Pick how sure you are.' };
-  if (confidence !== 'none' && !email?.includes('@')) return { ok: false, message: 'Enter an email address, or pick "No usable contact".' };
+  if (confidence !== 'none' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email ?? '')) return { ok: false, message: 'Enter an email address, or pick "No usable contact".' };
   const rows = await db
     .update(leads)
     .set({
@@ -107,6 +116,7 @@ export async function saveDraft(emailId: string, subject: string, body: string):
 /** Approve exactly the text on screen. */
 export async function approveDraft(emailId: string, subject: string, body: string): Promise<Result> {
   const me = await guard();
+  if (!subject.trim() || !body.trim()) return { ok: false, message: 'Not approved: the subject and body can’t be empty.' };
   const rows = await db
     .update(emails)
     .set({ subject, body, status: 'approved', approvedAt: new Date(), approvedBy: me.email })
@@ -117,14 +127,16 @@ export async function approveDraft(emailId: string, subject: string, body: strin
 
 // ponytail: takeOver and markCopied each check the other table without a row lock, so a
 // millisecond-wide race remains; lock the lead row (FOR UPDATE) if two members ever hit it.
-export async function markCopied(emailId: string): Promise<Result> {
+/** Records the copy and returns the approved text, so a stale tab can't copy words nobody approved. */
+export async function markCopied(emailId: string): Promise<Result & { text?: string }> {
   const me = await guard();
   const rows = await db
     .update(emails)
-    .set({ copiedAt: new Date() })
+    .set({ copiedAt: sql`coalesce(${emails.copiedAt}, now())` }) // first copy is the metric; never moved
     .where(and(eq(emails.id, emailId), eq(emails.status, 'approved'), mine(me.email)))
-    .returning({ id: emails.id });
-  return rows.length ? done('Copied. Paste it into Gmail, send it there, then mark it sent.') : { ok: false, message: 'Copy not recorded: the draft changed.' };
+    .returning({ subject: emails.subject, body: emails.body });
+  if (!rows.length) return { ok: false, message: 'Copy not recorded: the draft changed.' };
+  return { ...done('Copied. Paste it into Gmail, send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
 }
 
 export async function markSent(emailId: string): Promise<Result> {
@@ -147,23 +159,27 @@ export async function killDraft(emailId: string): Promise<Result> {
   return rows.length ? done('Draft deleted. The lead stays accepted.') : { ok: false, message: 'Not deleted: it changed or isn’t yours.' };
 }
 
-/** The company wrote back to this season's email. */
+/** The company wrote back to the latest sent email, whatever its season (a reply can land after Aug 1). */
 export async function markReplied(leadId: string): Promise<Result> {
   const me = await guard();
+  const latest = db.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), eq(emails.status, 'sent'))).orderBy(desc(emails.season), desc(emails.sentAt)).limit(1);
   const rows = await db
     .update(emails)
     .set({ status: 'replied' })
-    .where(and(eq(emails.leadId, leadId), eq(emails.status, 'sent'), eq(emails.season, currentSeason()), mine(me.email)))
+    .where(and(inArray(emails.id, latest), mine(me.email)))
     .returning({ id: emails.id });
-  return rows.length ? done('Marked replied.') : { ok: false, message: 'Nothing to mark: no sent email this season, or the lead isn’t yours.' };
+  return rows.length ? done('Marked replied.') : { ok: false, message: 'Nothing to mark: no sent email, or the lead isn’t yours.' };
 }
+
+/** Stage errors (bad key, model refusal, missing team.md) say what went wrong instead of "server didn't answer". */
+const said = (e: unknown): Result => ({ ok: false, message: `Failed: ${e instanceof Error ? e.message : String(e)}` });
 
 /** Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it). Owner only. */
 export async function findContact(leadId: string): Promise<Result> {
   const me = await guard();
   const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
   if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
-  const r = await hunt(leadId);
+  const r = await hunt(leadId).catch(said);
   revalidatePath('/', 'layout');
   return r;
 }
@@ -171,7 +187,7 @@ export async function findContact(leadId: string): Promise<Result> {
 /** Draft this lead (one model call for the template choice and hook). The draft stage enforces every refusal. */
 export async function writeDraft(leadId: string): Promise<Result> {
   const me = await guard();
-  const r = await draft(leadId, me);
+  const r = await draft(leadId, me).catch(said);
   if (r.ok) revalidatePath('/', 'layout');
   return r;
 }

@@ -6,7 +6,7 @@ import { signInUrl, signOut as end } from '@/lib/auth';
 
 export async function signIn() {
   const h = await headers();
-  redirect(await signInUrl(h.get('origin')!)); // Next requires Origin on every server action
+  redirect(await signInUrl(h.get('origin') ?? `http://${h.get('host')}`));
 }
 
 export async function signOut() {

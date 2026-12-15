@@ -5,7 +5,7 @@ import { emails, leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
 import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
-import { at, loadHistory, seasonsIn } from '../history';
+import { at, loadHistory, seasonsIn, type History } from '../history';
 import { CONTACT_CLASS, CONTACT_LABEL, gold, primary, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL } from '../ui';
 import { Act, ContactForm, DraftEditor, RejectLead } from './controls';
 
@@ -28,6 +28,9 @@ const BADGE = {
   none: ['No usable contact', 'border-dotted border-zinc-500 bg-zinc-50 text-zinc-700'],
   unknown: ['No contact yet', 'border-dotted border-zinc-400 bg-white text-zinc-600'],
 } as const;
+/** Contact status in the latest season that has one: Mark replied acts on the latest sent email, whatever its season. */
+const latestContact = (h: History, id: string) =>
+  [...(h.get(id)?.entries() ?? [])].filter(([, c]) => c.contact !== 'none').sort(([a], [b]) => b.localeCompare(a))[0]?.[1].contact ?? 'none';
 const SOURCE = { manual: 'Entered by a member', preview: 'Listed on their homepage', hunt: 'Contact hunt' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
@@ -52,6 +55,8 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     if (now.sponsor === 'sponsor') return `Sponsors us in ${season}. Never cold-email a current sponsor.`;
     if (now.sponsor === 'declined') return `Declined in ${season}. Back in play next season.`;
     if (now.contact !== 'none') return `Already ${now.contact === 'replied' ? 'replied to' : 'contacted'} in ${season}.`;
+    // Same refusal as the draft stage: renewals aren't designed yet (open question 8).
+    if ([...(h.get(id)?.values() ?? [])].some((c) => c.contact !== 'none')) return 'Contacted in an earlier season. Renewal emails aren’t designed yet: write this one by hand.';
     return null;
   };
   const stage = (l: (typeof visible)[number]): Stage => {
@@ -84,8 +89,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
         </div>
         {staged.length === 0 && (
           <p className="px-2 text-zinc-600">
-            No accepted leads yet. Accept some in <Link href="/curate" className="font-semibold text-tiger">Curate</Link>, or import the workbook (
-            <code className="text-xs">npm run import-sheet</code>).
+            No accepted leads yet. Accept some in <Link href="/curate" className="font-semibold text-tiger">Curate</Link>. (The workbook import isn’t merged yet.)
           </p>
         )}
         {GROUPS.map(([key, title]) => {
@@ -139,7 +143,7 @@ function Detail({
 }: {
   lead: typeof leads.$inferSelect;
   me: string;
-  h: Awaited<ReturnType<typeof loadHistory>>;
+  h: History;
   draft?: typeof emails.$inferSelect;
   blockedWhy: string | null;
   view: string;
@@ -215,7 +219,7 @@ function Detail({
           <details className="border-t border-zinc-100 pt-2.5" open={!l.contactEmail}>
             <summary className="cursor-pointer text-[13px] font-semibold text-tiger">{l.contactEmail ? 'Change contact by hand' : 'Enter contact by hand'}</summary>
             <div className="pt-3">
-              <ContactForm leadId={l.id} />
+              <ContactForm leadId={l.id} known={{ name: l.contactName, role: l.contactRole, email: l.contactEmail }} />
             </div>
           </details>
         ) : (
@@ -239,7 +243,7 @@ function Detail({
                   ? 'Their contact method is a contact form, so this one can’t be cold-emailed. Use the form on their site.'
                   : `No draft yet. It will use the ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and facts from their site.`)}
           </span>
-          {blockedWhy && mine && at(h, l.id, season).contact === 'contacted' && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
+          {blockedWhy && mine && latestContact(h, l.id) === 'contacted' && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
           {!blockedWhy && mine && !formOnly && (
             <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={primary} />
           )}
