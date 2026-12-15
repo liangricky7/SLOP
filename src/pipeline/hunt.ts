@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
-import { bare, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
+import { bare, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
 
 export type Contact = {
   name: string | null;
@@ -26,9 +26,10 @@ const MAX_SUBPAGES = 3;
  * isn't, it returns 'stopped'. That is how undo and manual entry cancel it.
  * 'unreachable' = the homepage couldn't be read (maybe only for now): write nothing.
  */
-export async function climb(lead: { website: string | null; previewEmail: string | null }, deps: Deps): Promise<Contact | 'stopped' | 'unreachable'> {
+export async function climb(lead: { website: string | null; previewEmail: string | null; previewPhone?: string | null; previewFormUrl?: string | null; previewFormKind?: 'contact' | 'donation' | null }, deps: Deps): Promise<Contact | 'stopped' | 'unreachable'> {
   // 0. Preview already read an address off the site: reuse it, capped at `found`.
-  if (lead.previewEmail) return { ...NONE, email: lead.previewEmail.toLowerCase(), confidence: 'found', source: 'preview' };
+  if (lead.previewEmail)
+    return { ...NONE, email: lead.previewEmail.toLowerCase(), confidence: 'found', source: 'preview', phone: lead.previewPhone ?? null, formUrl: lead.previewFormUrl ?? null, formKind: lead.previewFormUrl ? (lead.previewFormKind ?? 'contact') : null };
   if (!lead.website || !normalizeDomain(lead.website)) return NONE; // no site, or only a Facebook/Yelp profile: not theirs to read
 
   // 1. Homepage: mailto links and visible addresses.
@@ -86,25 +87,6 @@ const PERSON = {
 
 
 const CONTACTISH = /contact|about|team|staff|people|leadership|sponsor|partner|community|giving|donat|charit|grant/i;
-// A company's own route for donation or sponsorship asks: a request or giving page on its own site, or a giving portal it links to.
-const DONATION = /(donation|sponsorship|giving|grant)s?[\s_-]*(request|application|form|inquir)|request(ing)?[\s_-]*(for[\s_-]*)?(a[\s_-]*)?(donation|sponsorship)|(community|corporate|charitable)[\s_-]*giving/i;
-const PORTAL = /(^|\.)(benevity\.(org|com)|cybergrants\.com|yourcause\.com|submittable\.com|smapply\.(io|org|ca)|fluxx\.io)$/i;
-
-/**
- * Phone and form channels written on the pages read so far (all on the company's site).
- * A donation/sponsorship request link beats a contact form: it's the route they asked for.
- */
-export function channels(pages: Page[]): Pick<Contact, 'phone' | 'formUrl' | 'formKind'> {
-  const phone = pages.flatMap((p) => p.phones)[0] ?? null;
-  // Wording only counts on their own site: a link to the United Way's donation page isn't this company's route.
-  const ask = pages
-    .flatMap((p) => p.links.map((l) => ({ ...l, own: normalizeDomain(l.href) === normalizeDomain(p.url) })))
-    .find((l) => PORTAL.test(new URL(l.href).hostname) || (l.own && (DONATION.test(l.text) || DONATION.test(new URL(l.href).pathname))));
-  if (ask) return { phone, formUrl: ask.href.split('#')[0], formKind: 'donation' };
-  const form = pages.find((p) => p.hasForm);
-  return { phone, formUrl: form?.url ?? null, formKind: form ? 'contact' : null };
-}
-
 /** Up to three same-site pages whose link or URL looks like contact/about/team, contact pages first. */
 export function contactPages(home: Page): string[] {
   const urls = home.links

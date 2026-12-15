@@ -18,14 +18,19 @@ export default async function Curate() {
       relevance: leads.relevance,
       basis: leads.previewBasis,
       provenance: leads.provenance,
+      email: leads.previewEmail,
+      phone: leads.previewPhone,
+      formUrl: leads.previewFormUrl,
+      formKind: leads.previewFormKind,
     })
     .from(leads)
     .where(and(eq(leads.status, 'discovered'), isNotNull(leads.relevance)))
     .orderBy(desc(leads.relevance), leads.companyName);
   return (
     <Deck
-      initial={queue.map(({ provenance, relevance, ...l }) => ({
+      initial={queue.map(({ provenance, relevance, email, phone, formUrl, formKind, ...l }) => ({
         ...l,
+        reach: { email, phone, formUrl, formKind },
         relevance: relevance!,
         source: provenance.source === 'places' ? 'Google Places' : provenance.source === 'web' ? 'Web search' : 'Team workbook',
       }))}

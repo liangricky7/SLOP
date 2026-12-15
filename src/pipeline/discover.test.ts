@@ -51,12 +51,18 @@ test('preview: a reason survives only when its quote is retrieved; no site means
   };
   const site = { render: async () => parse('https://acme.com/', `<p>We machine aluminum race parts. <a href="mailto:info@acme.com">mail</a></p><p>${'Precision CNC work for industry. '.repeat(8)}</p>`) };
   const good = await score(lead, { render: site, ask: answer({ category: 'Machine shop', relevance: 1.7, why: 'Machines aluminum race parts.', evidence: 'machine aluminum race parts' }) });
-  assert.deepEqual(good, { relevance: 1, whyRelevant: 'Machines aluminum race parts.', category: 'Machine shop', previewBasis: 'fetched', previewEmail: 'info@acme.com' });
+  assert.deepEqual(good, { relevance: 1, whyRelevant: 'Machines aluminum race parts.', category: 'Machine shop', previewBasis: 'fetched', previewEmail: 'info@acme.com', previewPhone: null, previewFormUrl: null, previewFormKind: null });
 
   const invented = await score(lead, { render: { render: async () => null }, ask: answer({ category: 'Machine shop', relevance: 0.6, why: 'Sponsors three race teams.', evidence: 'sponsors three race teams' }) });
   assert.equal(invented.previewBasis, 'metadata');
   assert.equal(invented.whyRelevant, 'Matched the “local” search; nothing specific to quote.');
   assert.equal(invented.previewEmail, null);
+
+  const reachable = await score(lead, {
+    render: { render: async () => parse('https://acme.com/', `<p>${'Precision CNC work for industry. '.repeat(8)}</p><a href="tel:+12255550100">Call</a> <a href="/community/donation-requests">Donation requests</a>`) },
+    ask: answer({ category: 'x', relevance: 0.5, why: 'x', evidence: null }),
+  });
+  assert.deepEqual([reachable.previewPhone, reachable.previewFormUrl, reachable.previewFormKind], ['+12255550100', 'https://acme.com/community/donation-requests', 'donation'], 'phone and donation page from the homepage');
 
   const wall = await score(lead, { render: { render: async () => parse('https://acme.com/', '<p>Log in to continue</p>') }, ask: answer({ category: 'x', relevance: 0.5, why: 'x', evidence: null }) });
   assert.equal(wall.previewBasis, 'metadata', 'a login wall is not a read site');

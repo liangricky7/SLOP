@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { leads } from '@/db/schema';
 import { ask, nullable, supported, type Ask } from '@/lib/anthropic';
 import { run } from '@/lib/key-prompt';
-import { cheap, pickEmail, type Renderer } from '@/lib/render';
+import { channels, cheap, pickEmail, type Renderer } from '@/lib/render';
 
 /**
  * Cheap pass over every new lead, one at a time (so team.md's cache entry is reused):
@@ -28,7 +28,7 @@ const SCHEMA = {
 };
 
 type Lead = typeof leads.$inferSelect;
-export type Preview = { relevance: number; whyRelevant: string; category: string; previewBasis: 'fetched' | 'metadata'; previewEmail: string | null };
+export type Preview = { relevance: number; whyRelevant: string; category: string; previewBasis: 'fetched' | 'metadata'; previewEmail: string | null; previewPhone: string | null; previewFormUrl: string | null; previewFormKind: 'contact' | 'donation' | null };
 
 /** Score one lead. Pure over its deps: no database writes. */
 export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain' | 'provenance'>, deps: { render: Renderer; ask: Ask }): Promise<Preview> {
@@ -52,6 +52,8 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain
     category: a.category.trim().slice(0, 40),
     previewBasis: page ? 'fetched' : 'metadata',
     previewEmail: fetched ? pickEmail(fetched.emails, fetched.url) : null,
+    // Phone, contact form or donation/sponsorship page linked from the homepage, as written there.
+    ...(fetched ? (({ phone, formUrl, formKind }) => ({ previewPhone: phone, previewFormUrl: formUrl, previewFormKind: formKind }))(channels([fetched])) : { previewPhone: null, previewFormUrl: null, previewFormKind: null }),
   };
 }
 

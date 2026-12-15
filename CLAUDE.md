@@ -41,10 +41,10 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 ### Stage by stage
 
 - **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter**, never prompt text, and they run **in discover, before insert**, on what the API record already says (location, Places types, domain) — so an excluded company never costs a preview call. Only a rule that needs Preview's `category` runs after Preview. A match is discarded whatever its score. The list (decided 2026-12-15) lives in `src/pipeline/exclusions.ts`: **schools, universities and student/FSAE teams** (peers, not sponsors) and **government and nonprofits** (`.edu`, `.gov`, `.mil`, `.org` domains; Places school/government/worship types; names like *University*, *Foundation*, *Association*).
-- **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail`, set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
+- **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail` and any phone, contact form or donation/sponsorship request link into `previewPhone` / `previewFormUrl` / `previewFormKind` (same `channels()` rules as Hunt, homepage only; the Search screen shows them), set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
 - **Curate** (`/curate`, gate 1) — see Frontend. Accepting makes you the lead's owner.
 - **Hunt** — **starts automatically on accept, and on Take over of a lead that hasn't been hunted** (the action kicks it off in the background; the click never waits). Take over is how the imported leads, which skip Curate, get hunted. Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
-  0. `previewEmail` if Preview already found one (don't re-fetch)
+  0. `previewEmail` if Preview already found one (don't re-fetch); Preview's phone/form come along with it
   1. homepage fetch: `mailto:` links, visible addresses
   2. obvious contact/about/team/sponsorship/giving pages the homepage links to on the same host (link-only; SLOP never probes unlinked paths)
   3. model *extraction* over fetched HTML (name + role + email that are on the page) — **only if rungs 0–2 found no address**; a found address ends the ladder
@@ -90,7 +90,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
   |---|---|
   | `id`, `companyName`, `website`, `nameKey`, `domain`, `provenance`, `discoveredAt` | Discover or Import (insert) |
   | `sheetRow`, `notes`, `sponsorAsk`, `contactMethod`, `locality` | Import |
-  | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail` | Preview |
+  | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail`, `previewPhone`, `previewFormUrl`, `previewFormKind` | Preview |
   | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy`, `rejectedAt`, `rejectedBy` | A member (UI) |
   | `ownerEmail` | Set to the accepter on accept; changed only by an explicit **Take over** (UI) |
   | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `contactPhone`, `contactFormUrl`, `contactFormKind`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |

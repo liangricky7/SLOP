@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { decide, undoDecision, type Decision } from '../actions/curate';
-import { attempt, danger, primary, secondary, Site, UNDO_MS } from '../ui';
+import { attempt, danger, primary, ReachList, reachWords, secondary, Site, UNDO_MS, type Reach } from '../ui';
 import { SearchButton } from './search-button';
 
 type Lead = {
@@ -16,6 +16,7 @@ type Lead = {
   relevance: number;
   basis: 'fetched' | 'metadata' | null;
   source: string;
+  reach: Reach; // read off their homepage by Preview
 };
 type Done = { lead: Lead; idx: number; kind: Decision; at: number; saving: boolean };
 
@@ -169,6 +170,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
                         {x.basis === 'metadata' && ' (site not read)'}
                       </span>
                     </span>
+                    <span className="text-[13px] text-muted">{reachWords(x.reach) || 'No contact on homepage'}</span>
                   </button>
                 </li>
               ))}
@@ -244,6 +246,18 @@ export function Deck({ initial }: { initial: Lead[] }) {
               <h3 className="font-semibold">Why it might sponsor us</h3>
               <p className="max-w-[72ch]">{l.why ?? 'No reason recorded.'}</p>
               {l.basis === 'metadata' && <p className="text-[13px] text-muted">Their website couldn’t be read, so this comes from the search listing only.</p>}
+            </section>
+
+            <section aria-label="How to reach them" className="flex flex-col gap-2 rounded-lg border border-line bg-white p-4">
+              <h3 className="font-semibold">How to reach them</h3>
+              {reachWords(l.reach) ? (
+                <ReachList r={l.reach} />
+              ) : (
+                <p className="text-muted">
+                  {l.basis === 'metadata' ? 'Their website couldn’t be read.' : 'Nothing listed on their homepage.'} Once accepted, SLOP searches their contact pages for an email, phone or form.
+                </p>
+              )}
+              {reachWords(l.reach) && <p className="text-[13px] text-muted">Listed on their homepage. Accepting keeps these and searches their contact pages for more.</p>}
             </section>
           </>
         ) : (

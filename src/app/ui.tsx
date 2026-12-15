@@ -58,3 +58,56 @@ export function Mark() {
     </span>
   );
 }
+
+export type Reach = { email: string | null; phone: string | null; formUrl: string | null; formKind: 'contact' | 'donation' | null };
+
+/** The ways to reach a company, in words, best route first. */
+export const reachWords = (r: Reach) =>
+  [r.formKind === 'donation' && 'Donation requests', r.email && 'Email', r.phone && 'Phone', r.formKind === 'contact' && 'Contact form'].filter(Boolean).join(', ');
+
+/** Each channel on its own line with the action it allows. A donation/sponsorship request page is their preferred route, so it leads. */
+export function ReachList({ r }: { r: Reach }) {
+  const row = 'grid grid-cols-[9rem_1fr] items-baseline gap-3';
+  const link = 'font-semibold text-tiger underline-offset-2 hover:underline';
+  return (
+    <dl className="flex flex-col gap-2 text-[14px]">
+      {r.formUrl && r.formKind === 'donation' && (
+        <div className={row}>
+          <dt className="font-semibold">Donation requests</dt>
+          <dd className="flex flex-col gap-0.5">
+            <a href={r.formUrl} target="_blank" rel="noreferrer" className={link}>
+              Open their donation request page
+            </a>
+            <span className="text-[13px] text-muted">They take sponsorship asks here: use it before emailing.</span>
+          </dd>
+        </div>
+      )}
+      {r.email && (
+        <div className={row}>
+          <dt className="font-semibold">Email</dt>
+          <dd className="font-mono">{r.email}</dd>
+        </div>
+      )}
+      {r.phone && (
+        <div className={row}>
+          <dt className="font-semibold">Phone</dt>
+          <dd>
+            <a href={`tel:${r.phone.replace(/[^\d+]/g, '')}`} className={`${link} font-mono`}>
+              {r.phone}
+            </a>
+          </dd>
+        </div>
+      )}
+      {r.formUrl && r.formKind === 'contact' && (
+        <div className={row}>
+          <dt className="font-semibold">Contact form</dt>
+          <dd>
+            <a href={r.formUrl} target="_blank" rel="noreferrer" className={link}>
+              Open their contact form
+            </a>
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
