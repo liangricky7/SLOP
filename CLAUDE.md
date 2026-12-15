@@ -4,9 +4,11 @@ The whole spec for SLOP (Sponsorship Lead Outreach Pipeline). Read it before any
 
 ## What this is
 
-An internal tool for **LSU TigerRacing** (Formula SAE Electric) that finds potential sponsor companies and drafts personalized cold outreach emails. **Single user** (the team's Software/PR lead), **runs locally on a laptop**, used in bursts during outreach campaigns. Not a product, not multi-tenant, not deployed.
+An internal tool for **LSU TigerRacing** (Formula SAE Electric) that finds potential sponsor companies, drafts personalized outreach emails, and keeps the team's **year-over-year record of who was contacted and who sponsored**. **One organization, a few members** (the sponsorship/PR people), used in bursts during outreach campaigns. Not a product, not multi-tenant.
 
-It is a **CRM pipeline with a data spine, not a magic email button**: a company enters as a row and moves through stages until it exits as an approved email. The store — a memory of every company and what was decided about it — is the product; the email is the exit.
+It is expected to **merge into a larger TigerRacing software system**. So identity and hosting are borrowed, not owned: sign-in here is a dev-only stand-in (see Identity), and nothing outside `src/lib/auth.ts` may know how a user signed in.
+
+It is a **CRM pipeline with a data spine, not a magic email button**: a company enters as a row and moves through stages until it exits as an approved email. The store — a memory of every company, every season's outreach, and what was decided about it — is the product; the email is the exit.
 
 ## Governing principle — do not violate
 
@@ -17,29 +19,30 @@ Invariants — every feature is subordinate to these:
 2. **Cheap before expensive.** Shallow work on everything; slow/costly/blockable work only on human-accepted leads, and it stops if acceptance is withdrawn.
 3. **Confidence over certainty.** Label uncertainty instead of resolving it. A guessed email never looks verified, in data or UI.
 4. **Permanent rejection.** A rejected company never resurfaces. The only reversal is the immediate undo.
-5. **Human gates are real.** You decide what gets pursued (Curate) and what gets sent (Approve). Neither may be defaulted, batched, or auto-confirmed.
+5. **Human gates are real.** A member decides what gets pursued (Curate) and what gets sent (Approve). Neither may be defaulted, batched, or auto-confirmed. Every gate decision records **who** made it.
 6. **Sending is manual.** SLOP never transmits email (deliverability + CAN-SPAM). Enforced by absence: no SMTP, mail API, or scheduler in the dependency tree.
+7. **One voice per company.** Two members must never email the same company in the same season. Every accepted lead has one owner; only the owner drafts, approves and marks sent.
 
 ## The flow
 
 ```
 import-sheet ─┐
-discover ─────┴─► preview ─► [YOU: Curate] ─► hunt ─► draft ─► [YOU: Approve] ─► copy → Gmail (manual)
+discover ─────┴─► preview ─► [MEMBER: Curate] ─► hunt ─► draft ─► [OWNER: Approve] ─► copy → Gmail (manual) ─► mark sent (season recorded)
 ```
 
-**Pipes-and-filters over a durable store.** The lead row *is* the pipe; `leads.status` is the program counter. Each stage selects leads by state, does its work, writes **only its own fields**. **No stage imports another stage.** Stages never advance `status` — only the two insert paths and your keystrokes write it.
+**Pipes-and-filters over a durable store.** The lead row *is* the pipe; `leads.status` is the program counter. Each stage selects leads by state, does its work, writes **only its own fields**. **No stage imports another stage.** Stages never advance `status` — only the two insert paths and members' actions write it.
 
 How stages run, split by cardinality:
 - **Batch stages** (`import-sheet`, `discover`, `preview`) — terminal scripts: `npx tsx --env-file=.env.local src/pipeline/<x>.ts`. Each calls `boot()` first.
 - **Per-lead stages** (`hunt`, `draft`) — triggered by server actions in the UI, using the key held by the Next server.
 
-The Next server and tsx scripts are separate processes on one SQLite file; they cooperate only through the database.
+The Next server and tsx scripts are separate processes on one Postgres database (Supabase); they cooperate only through the database.
 
 ### Stage by stage
 
 - **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily/Brave (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter on the model's output**, never prompt text — a match is discarded whatever its score (the list itself is still TBD).
 - **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail`, set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
-- **Curate** (`/curate`, gate 1) — see Frontend.
+- **Curate** (`/curate`, gate 1) — see Frontend. Accepting makes you the lead's owner.
 - **Hunt** — **starts automatically on accept** (the accept action kicks it off in the background; the keystroke never waits). Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
   0. `previewEmail` if Preview already found one (don't re-fetch)
   1. homepage fetch: `mailto:` links, visible addresses
@@ -48,7 +51,7 @@ The Next server and tsx scripts are separate processes on one SQLite file; they 
   4. Playwright render — **manual only**, a per-lead button on a dead end; each use increments `escalations`
 
   Sets `huntedAt` when done. Nothing found → confidence `none` = **Dead End**: kept, flagged in `/drafts`, never hidden or dropped.
-- **Draft** — only for leads you explicitly select. Template by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). Uses team narrative + sponsorship framing from `team.md`, plus `sponsorAsk`, `notes`, `locality`; addresses the contact by name when known; company hook from retrieved facts only. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead that already has a `sent` email** (prior outreach / current sponsor).
+- **Draft** — only for leads the owner explicitly selects. Template by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). Uses team narrative + sponsorship framing from `team.md`, plus `sponsorAsk`, `notes`, `locality`; addresses the contact by name when known; company hook from retrieved facts only. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead with a `sent` email in the current season, and any lead that is a `sponsor` this season.** A company contacted in an earlier season may be drafted again, but the draft view shows its season history and the draft must not read as a first contact (see open question on renewals).
 - **Approve** (`/drafts`, gate 2) — see Frontend.
 
 ### Contact confidence
@@ -60,7 +63,15 @@ The Next server and tsx scripts are separate processes on one SQLite file; they 
 | `guessed` | Inferred pattern (`first.last@domain`). Common, often wrong |
 | `none` | Nothing usable → Dead End (`huntedAt IS NOT NULL AND contactConfidence = 'none'` — derived, no flag column) |
 
-Confidence is stored by whoever wrote the contact and **never recomputed or raised downstream**. When unsure between `found` and `guessed`, pick `guessed` — SLOP never sees a bounce, so nothing will ever correct it. You can enter a contact manually (`found`/`guessed`/`none` only, `contactSource = 'manual'`); **a manual contact ends hunting for that lead** — a hunt that finishes afterwards is discarded, not merged.
+Confidence is stored by whoever wrote the contact and **never recomputed or raised downstream**. When unsure between `found` and `guessed`, pick `guessed` — SLOP never sees a bounce, so nothing will ever correct it. A member can enter a contact manually (`found`/`guessed`/`none` only, `contactSource = 'manual'`); **a manual contact ends hunting for that lead** — a hunt that finishes afterwards is discarded, not merged.
+
+### Seasons
+
+A **season** is TigerRacing's outreach year, labelled like the workbook: `2026-27`. It starts **August 1** (assumption — see open questions). `seasonOf(date)` in `src/db/season.ts` is the only place that turns a date into a season; nothing else does date math on seasons.
+
+Per company, per season, two things are tracked:
+- **Contact status** — derived, never stored: `not contacted` (no sent email that season) → `contacted` (a sent email) → `replied` (an email marked replied).
+- **Sponsor status** — stored in `sponsorships`, one row per company per season, only when there's something to say: `in_talks | sponsor | declined`. No row = prospect.
 
 ## Architecture rules
 
@@ -68,7 +79,7 @@ Confidence is stored by whoever wrote the contact and **never recomputed or rais
 src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points back up)
 ```
 
-- **Two insert paths only:** `discover.ts` and `import-sheet.ts` may `INSERT` into `leads`, and every insert writes non-null provenance. Everything else only `UPDATE`s.
+- **Two insert paths into `leads`:** `discover.ts` and `import-sheet.ts`, and every insert writes non-null provenance. Everything else only `UPDATE`s leads.
 - **One writer per field:**
 
   | Fields | Sole writer |
@@ -76,14 +87,19 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
   | `id`, `companyName`, `website`, `provenance`, `discoveredAt` | Discover or Import (insert) |
   | `sheetRow`, `notes`, `sponsorAsk`, `contactMethod`, `locality` | Import |
   | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail` | Preview |
-  | `status`, `knowsFsae`, `acceptedAt` | You (UI) |
-  | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `huntedAt`, `escalations` | Hunt — or you, via manual entry |
+  | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy` | A member (UI) |
+  | `ownerEmail` | Set to the accepter on accept; changed only by an explicit **Take over** (UI) |
+  | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |
   | `emails.subject`, `emails.body` (first write) | Draft — then never again |
-  | email edits, `emails.status`, `approvedAt`, `copiedAt`, `sentAt` | You |
+  | email edits, `emails.status`, `approvedAt`, `approvedBy`, `copiedAt`, `sentAt`, `sentBy`, `emails.season` | The owner (UI) — or Import for history rows |
+  | `sponsorships.*` | Import (2026-27 rows from the sheet), then members (UI) |
 
-- **One DB connection owner:** `src/db/index.ts` is the only place a connection is built; it sets `journal_mode = WAL` and a non-zero `busy_timeout`. Nobody else calls `new Database()`.
+- **Concurrent members:** every gate write is a conditional update on the state the member saw (`UPDATE … WHERE status = 'discovered'`). Zero rows updated means someone else got there first: the UI drops the row and says who decided, never overwrites.
+- **One DB connection owner:** `src/db/index.ts` is the only place a connection is built (Drizzle over `postgres`, one pool per process, `DATABASE_URL` from `.env.local`; with Supabase's transaction pooler set `prepare: false`). Nobody else opens a connection or imports a Supabase client for data. Multi-row writes that must land together use a transaction.
+- **Database is server-only.** The browser never talks to Supabase for data. **Enable RLS on every table with no policies**, so Supabase's auto-generated public API can read nothing; the app connects as the database owner, which bypasses RLS.
 - **One identity key:** `normalizeCompany()` and `normalizeDomain()` live in `src/db/` and are the only de-dup comparison. Company: lowercase, strip punctuation, drop trailing `Inc`/`LLC`/`Co`/`Corp`/`Ltd`. Key = normalized name + domain; name alone if no website. If Import and Discover normalize differently, the 336 sheet companies never match and Discovery re-pays for all of them.
 - **Renderer port:** all page fetching goes through one `Renderer` interface in `src/lib/render.ts`. No pipeline module imports `fetch`/Cheerio/Playwright for pages directly. The cheap adapter is the only automatic one.
+- **Identity port:** `src/lib/auth.ts` exports `currentMember(): Promise<{ email, name } | null>` and is the **only** module that knows how sign-in works. Everything else identifies people by **email** (stored as text, no users table), so swapping in the TigerRacing system's identity later is a one-file change.
 - **Team context is read per invocation:** every AI stage reads `context/team.md` when it runs — never cached in a module constant. Missing or empty file is a hard error naming the file.
 - **Structured output everywhere:** every model call uses tool use / structured output and returns JSON. No stage parses prose.
 - **Partial failure stays consistent:** a stage that dies partway commits what finished.
@@ -91,18 +107,19 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
 
 ## Data model
 
-Two tables, `leads` and `emails`. Ids are app-generated opaque strings; dates are ISO-8601 UTC strings. Schema ships via `npx drizzle-kit push` (no migration files).
+Three tables: `leads`, `emails`, `sponsorships`. Ids are app-generated opaque strings; timestamps are `timestamptz` (UTC); people are referenced by email. Schema ships via `npx drizzle-kit push` (no migration files).
 
-- `leads.status`: `discovered | accepted | rejected` (no snooze).
-- `provenance`: `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref }` — `ref` = Places place_id, result URL, or sheet row.
+- `leads.status`: `discovered | accepted | rejected` (no snooze). `leads.ownerEmail` null until accepted; imported leads start unowned.
+- `provenance` (`jsonb`): `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref }` — `ref` = Places place_id, result URL, or sheet row.
 - `previewBasis`: `fetched | metadata`. `contactSource`: `preview | hunt | manual`.
-- `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row.
+- `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row. `emails.season` is written when the email is marked sent (`seasonOf(sentAt)`), or by Import for history rows (the workbook's season, even when its Date cell is blank).
+- `sponsorships`: `{ id, leadId, season, status: 'in_talks' | 'sponsor' | 'declined', note, updatedAt, updatedBy }`, unique on `(leadId, season)`.
 - Contact fields stay **flat on the lead**. No `contacts` table until hunt actually produces multiple keepable contacts per company.
 - `acceptedAt`, `copiedAt`, `sentAt` are the metric timestamps — never backfilled.
 
 ## The spreadsheet (outreach history)
 
-The team tracks outreach in a shared OneDrive workbook. It is the **source of prior contact**, not the store. **SQLite is the engine; the workbook is an interface.**
+The team tracks outreach in a shared OneDrive workbook. It is the **source of prior contact**, not the store. **Postgres is the engine; the workbook is an interface.**
 
 ```
 ~/Library/CloudStorage/OneDrive-LouisianaStateUniversity/MIE Global-TigerRacing - 2027/
@@ -112,14 +129,14 @@ The team tracks outreach in a shared OneDrive workbook. It is the **source of pr
 
 Sheet **`Potentail Sponsors`** — typo is real, match it exactly, never "fix" it. 336 companies, headers in row 1, columns A–N. Never touch `Sponsor Care Packages` or `Misc.` (Misc. + column AG feed a dropdown).
 
-**v1 is import-only.** `import-sheet.ts` opens the workbook read-only (ExcelJS) and runs **before any discovery**, so de-dup is seeded from day one. Status is case-inconsistent — normalize on read:
+**v1 is import-only.** `import-sheet.ts` opens the workbook read-only (ExcelJS) on the laptop that has it and runs **before any discovery**, so de-dup is seeded from day one. Every row it writes belongs to season `2026-27` (from the file name). Status is case-inconsistent — normalize on read:
 
-| Sheet status | → lead | + email history row |
-|---|---|---|
-| `Need to reach out` (172) | `accepted` | — (pre-vetted, skips Curate) |
-| `Reaching out` (148) | `accepted` | `sent`, `sentAt` = Date column |
-| `Accepted` (8) | `accepted` | `sent` — **current sponsor, never cold-email** |
-| `Rejected` (8) | `rejected` | — graveyard |
+| Sheet status | → lead | + email history row | + sponsorship (2026-27) |
+|---|---|---|---|
+| `Need to reach out` (172) | `accepted`, unowned | — (pre-vetted, skips Curate) | — |
+| `Reaching out` (148) | `accepted`, unowned | `sent`, `sentAt` = Date column | — |
+| `Accepted` (8) | `accepted`, unowned | `sent` | `sponsor` — **current sponsor, never cold-email** |
+| `Rejected` (8) | `rejected` | — graveyard | `declined` |
 
 Only model columns the pipeline uses: `Notes` → `notes`, `Value` → `sponsorAsk` (best drafting input in the file), `Contact Method` → `contactMethod` (~100 are `Contact form`), `Local`/`National` → `locality`, plus `sheetRow`.
 
@@ -131,42 +148,62 @@ Hand-written, the single source of truth every AI step reads. Two shapes in one 
 
 Contents: identity (LSU TigerRacing, FSAE **Electric**, 12+ years, LSU's premier engineering team); roster and subteams; history and milestones; 501(c)(3) and tax-deductibility; what a sponsor gets (ROI) and ask tiers; brand narrative; **bucket definitions + prospect criteria** in prose with examples. Retune discovery by editing prose, not code. If you find yourself writing ever-more-emphatic prohibitions in it, that rule wants to be a code filter. Source assets: the sponsorship packet and the two cold-email templates (knows-FSAE / doesn't).
 
+## Identity (dev-only sign-in)
+
+Members sign in so gate decisions and ownership have a name on them. **The sign-in mechanism is temporary scaffolding** until SLOP merges into the TigerRacing system, which will supply identity.
+
+- Dev: Supabase Auth with Google OAuth, via `@supabase/ssr`, **server-side only**. Allowed members = the comma-separated `ALLOWED_EMAILS` in `.env.local`; anyone else is refused after sign-in.
+- All of it lives in `src/lib/auth.ts` plus the callback route `src/app/auth/callback/route.ts`. Nothing else imports Supabase Auth. No roles, no invites, no profile pages, no member table.
+- The root layout checks `currentMember()` per request (after the key gate), so sign-in covers every route.
+- Batch scripts run as the person at the terminal and record no member; their provenance is enough.
+
 ## API key gate
 
-**Nothing runs until you type an Anthropic API key, and the key dies with the process.** Never written to disk, SQLite, logs, error messages, cookies, or the browser, and never read from the environment.
+**Nothing runs until an Anthropic API key is typed into the running process, and the key dies with the process.** Never written to disk, the database, logs, error messages, cookies, or the browser, and never read from the environment.
 
 - `src/lib/keys.ts` — holds the key on `globalThis` (survives HMR) and **deletes `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` from `process.env` at load**, so a stray `.env.local` entry or `ant auth login` profile can't satisfy the gate.
 - `src/lib/anthropic.ts` — builds a client per call with an explicit `apiKey`. **Never cache the client in a module singleton** (it outlives `clearKey()`).
 - `src/app/layout.tsx` — checks `hasKey()` per request in the root layout, so the gate covers every route.
 - `src/lib/key-prompt.ts` — `boot()` prompts on a TTY with echo off; refuses piped stdin (shell history).
 
-Each process holds its own key — the Next server and each tsx run prompt separately. That's the design. Tavily / Google Places keys stay in `.env.local`.
+Each process holds its own key — the Next server and each tsx run prompt separately. On a shared server the first member to unlock it unlocks it for everyone until restart. This only works on a **long-running** Node server, not serverless (see open questions). Tavily / Google Places keys, `DATABASE_URL` and the Supabase Auth keys stay in `.env.local`.
 
 ## Frontend
 
-Server components to read, server actions to mutate. **No hand-built REST layer, no client data-fetching library.**
+Server components to read, server actions to mutate. **No hand-built REST layer, no client data-fetching library, no Supabase client in the browser.**
 
 **`/curate`** (gate 1) — `status = 'discovered'` leads with a preview, sorted by `relevance` desc. Card: name, category, website, `whyRelevant`, relevance (tabular figures, degraded basis marked), source. Lives or dies on speed:
 - `A` accept (`knowsFsae` false — the safe default), `F` accept (`knowsFsae` true), `R` reject, `J`/`K`/arrows move. Shortcuts visible; everything also mouse-reachable.
 - One keystroke = one decision. No confirms, no modals. Undo, not "are you sure?".
-- Optimistic clear on keypress; a failed mutation restores the row and says so.
+- Optimistic clear on keypress; a failed mutation restores the row and says so. A lead another member already decided disappears with "Already accepted by <name>".
 - Empty state tells you how to run discover.
 
-**`/drafts`** (gate 2) — accepted leads and their drafts.
+**`/drafts`** (gate 2) — accepted leads and their drafts. Defaults to **My leads**; a toggle shows everyone's, with the owner on each row.
 - `contactConfidence` labeled on every lead by **more than color**; Dead Ends flagged, with the manual Playwright button and manual contact entry.
-- You select leads to draft. Draft view: editable subject/body.
+- Unowned leads (all imports start here) show **Take over**; drafting needs an owner. Taking over someone else's lead names the previous owner in the confirmation toast.
+- The draft view shows the company's **season history** (contact and sponsor status per season) above the editor.
+- The owner selects leads to draft. Draft view: editable subject/body.
 - **Approve** is explicit, per draft, never batched. **Copy email is disabled until approved.** Any edit to an approved draft returns it to `drafted`.
-- After copy you must resolve: **Mark sent** (sets `sentAt`) or defer (stays in the visible Unresolved Queue). Optionally mark `replied` later.
+- After copy the owner must resolve: **Mark sent** (sets `sentAt`, `sentBy`, `season`) or defer (stays in the visible Unresolved Queue). Optionally mark `replied` later.
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
 - Buttons name their effect and keep that name throughout.
+
+**`/companies`** — the year-over-year record. Every company in the store, whatever its pipeline status. Read-mostly.
+- One row per company: name, category, pipeline status, owner, and **one column per season** (newest first) showing contact status and sponsor status in words.
+- A **season picker** (default: current season) drives the summary counts — contacted, replied, sponsors, declined, not contacted — and each count is a filter.
+- Filter by contact status, sponsor status, pipeline status and owner; search by name; sort by name, last contacted, or sponsor status; group by sponsor status or contact status.
+- Sponsor status is editable inline per season (writes `sponsorships`, records who). Contact status is not editable — it's derived from emails.
+- It's a data table: real `<table>`, sticky header, tabular figures, wide tables scroll horizontally inside their box.
 
 **Design:** internal power tool — dense, fast, legible, like an email client or ticket queue. Neutral base; LSU purple (`#461D7C`) / gold (`#FDD023`) as accents and state signals only. One utility typeface. Motion only where it does work. Visible focus, respects reduced motion. No hero, gradients, or ambient animation. Mobile is a non-goal.
 
 ## Stack
 
-TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · SQLite via `better-sqlite3` · Drizzle · Anthropic SDK · Google Places · Tavily or Brave · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
+TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily or Brave · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
 
-Verified 2026-08: Next.js 16.3.0, better-sqlite3 13.0.3, Drizzle 0.45.2. Pin everything in `package.json` at scaffold time; it's the source of truth after that.
+Verified 2026-08: Next.js 16.3.0, Drizzle 0.45.2. Pin everything in `package.json` at scaffold time, including `postgres` and `@supabase/ssr`; it's the source of truth after that.
+
+Supabase free tier is enough for this data size, but **free projects pause after about a week idle** and the team works in bursts — check current terms, and expect to unpause or pay for a Pro project. Backup = `pg_dump` before anything risky.
 
 Models: small model for bulk work (query planning, preview scoring, contact extraction), strong model for drafting. Currently `claude-haiku-4-5` and `claude-sonnet-5` in `src/lib/anthropic.ts` — **re-verify at https://docs.claude.com/en/api/overview before building stages**; never append date suffixes to model ids.
 
@@ -174,11 +211,10 @@ Models: small model for bulk work (query planning, preview scoring, contact extr
 
 ```
 context/team.md                 hand-written context, inlined into every AI prompt
-data/leads.db                   SQLite (gitignored); backup = copy this file
-src/db/                         schema.ts, index.ts (sole connection owner), normalize
-src/lib/                        keys, key-prompt, anthropic, search, render, sheet
+src/db/                         schema.ts, index.ts (sole connection owner), normalize, season
+src/lib/                        keys, key-prompt, anthropic, auth (dev-only identity), search, render, sheet
 src/pipeline/                   import-sheet, discover, preview, hunt, draft
-src/app/                        /curate, /drafts, server actions, key gate
+src/app/                        /curate, /drafts, /companies, server actions, key gate, auth/callback (dev)
 ```
 
 Stage files are verbs, ports (`src/lib`) are nouns.
@@ -187,14 +223,17 @@ Stage files are verbs, ports (`src/lib`) are nouns.
 
 - Let the AI be the source of a company or any fact about one.
 - Build automated sending, or add an SMTP/mail-API dependency.
-- Add Docker, K8s, microservices, a job queue, Postgres, a vector DB/RAG, auth, or a cloud deploy.
+- Add Docker, K8s, microservices, a job queue, a vector DB/RAG, multi-tenancy, or roles/permissions.
+- Grow auth past the dev-only seam: no member table, invites, roles, or Supabase Auth outside `src/lib/auth.ts`.
+- Query Supabase from the browser, or leave a table without RLS enabled.
 - Move hunting before curation, or fire Playwright automatically.
 - Write `verified`, or let a guessed email look found/verified.
 - Have one stage import another, or write a field you don't own.
-- Build a `contacts` table, snooze, or multi-user features before a real need.
+- Build a `contacts` table or snooze before a real need.
 - Persist or env-read the Anthropic key, or cache the client in a singleton.
 - Write to the workbook in v1, rename `Potentail Sponsors`, or touch `Sponsor Care Packages` / `Misc.`.
-- Cold-email a lead with a `sent` history row — especially a sheet `Accepted` (current sponsor).
+- Cold-email a lead already contacted this season, or a current-season sponsor.
+- Let two members own or email the same company in one season.
 - Design the UI like a marketing page.
 
 Add complexity only when a real need shows up — never in anticipation.
@@ -203,25 +242,30 @@ Add complexity only when a real need shows up — never in anticipation.
 
 1. **Hard exclusion list** — what must code always discard (geography, size, categories that never sponsor)? The enforcement point is fixed; the list isn't.
 2. **What earns `verified`?** Until answered, nothing writes it.
-3. **Hunting the imported leads** — ~170 `Need to reach out` rows land `accepted` without passing Curate, so auto-hunt-on-accept never fires for them. Hunt by selection in `/drafts`? In batches?
+3. **Hunting the imported leads** — ~170 `Need to reach out` rows land `accepted` without passing Curate, so auto-hunt-on-accept never fires for them. Hunt on **Take over**? By selection in `/drafts`? In batches?
 4. **Un-reject** — a mis-keyed `R` has no recovery after the undo window. Graveyard review screen?
-5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts.
+5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them.
 6. **Relevance collapse** — if preview scores bunch around 0.5, sorting stops meaning anything. Detect it?
 7. **Draft quality** — how do we judge "researched, not mail-merged"?
+8. **Season boundary** — assumed August 1. Confirm the month the team's outreach year starts.
+9. **Renewals** — a past sponsor or a company contacted last season needs a different email from a cold one. A third template, or a flag on the existing two?
+10. **Declines** — is a company that said no (sheet `Rejected`) gone for good, or worth asking again next season? Today it's permanently rejected.
+11. **Hosting and the key** — the in-memory key gate needs a long-running server. If the TigerRacing system runs on serverless, the key needs a secret store, which breaks "never env-read". Decide when the host is known.
+12. **Host system identity** — what the TigerRacing system will hand `currentMember()`, and whether its people are keyed by email.
 
 ## Deferred (with revisit trigger)
 
-- **Shared multi-member workspace** (hosting, sign-in, allowlist, lead ownership) — when a second person needs to triage.
 - **Workbook write-back** — when the pipeline has statuses worth pushing back.
 - **Automatic Playwright escalation** — when the `escalations` count shows the manual path is used a lot.
-- Roles, activity view, reply tracking, analytics, contacts table, snooze.
+- **Real identity** — replace the dev sign-in when SLOP merges into the TigerRacing system.
+- Roles, activity view, reply tracking beyond `replied`, analytics, contacts table, snooze.
 
 ## Current state (2026-12-14)
 
-Only the API key gate exists (`src/lib/{keys,key-prompt,anthropic}.ts`, `src/app/{layout,key-gate}.tsx`, `src/app/actions/key.ts`), untested — **no `package.json`, Tailwind config, or `globals.css` yet**, so it doesn't run.
+Only the API key gate exists (`src/lib/{keys,key-prompt,anthropic}.ts`, `src/app/{layout,key-gate}.tsx`, `src/app/actions/key.ts`), untested — **no `package.json`, Tailwind config, or `globals.css` yet**, so it doesn't run. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
 
 Build order:
-1. Scaffold Next.js + Tailwind + shadcn; Drizzle schema, `src/db/index.ts` (WAL), normalize functions. Makes the gate runnable.
-2. `import-sheet.ts` — before any discovery, or discovery burns Places calls re-finding the 336 known companies.
+1. Scaffold Next.js + Tailwind + shadcn; Supabase project; Drizzle schema (RLS on), `src/db/index.ts`, normalize and season functions; `src/lib/auth.ts` dev sign-in. Makes the gate runnable.
+2. `import-sheet.ts` — before any discovery, or discovery burns Places calls re-finding the 336 known companies. Seeds 2026-27 history and sponsorships.
 3. `context/team.md`.
-4. `search.ts` + `render.ts` ports → `discover` → `preview` → `/curate` → `hunt` → `draft` → `/drafts`.
+4. `search.ts` + `render.ts` ports → `discover` → `preview` → `/curate` → `hunt` → `draft` → `/drafts` → `/companies`.
