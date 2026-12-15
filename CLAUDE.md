@@ -58,7 +58,7 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 
 | Label | Meaning |
 |---|---|
-| `verified` | **No producer yet.** Nothing — hunt or human — may write it until we define what earns it |
+| `verified` | **No producer yet.** Nothing — hunt or human — may write it until we define what earns it. The database check constraint refuses it until then |
 | `found` | Address appears literally on a page the company controls. Cap for anything built from `previewEmail` |
 | `guessed` | Inferred pattern (`first.last@domain`). Common, often wrong |
 | `none` | Nothing usable → Dead End (`huntedAt IS NOT NULL AND contactConfidence = 'none'` — derived, no flag column) |
@@ -112,7 +112,7 @@ Three tables: `leads`, `emails`, `sponsorships`. Ids are app-generated opaque st
 - `leads.status`: `discovered | accepted | rejected` (no snooze). `leads.ownerEmail` null until accepted; imported leads start unowned.
 - `provenance` (`jsonb`): `{ source: 'places' | 'web' | 'sheet', query, bucket, retrievedAt, ref }` — `ref` = Places place_id, result URL, or sheet row.
 - `previewBasis`: `fetched | metadata`. `contactSource`: `preview | hunt | manual`.
-- `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row. `emails.season` is written when the email is marked sent (`seasonOf(sentAt)`), or by Import for history rows (the workbook's season, even when its Date cell is blank).
+- `emails.status`: `drafted | approved | sent | replied`. A copied-but-deferred draft is `approved` + `copiedAt` set — that pair is the Unresolved Queue. Killing a draft deletes the row. History rows from Import have no subject or body. `emails.season` is written when the email is marked sent (`seasonOf(sentAt)`), or by Import for history rows (the workbook's season, even when its Date cell is blank).
 - `sponsorships`: `{ id, leadId, season, status: 'in_talks' | 'sponsor' | 'declined', note, updatedAt, updatedBy }`, unique on `(leadId, season)`.
 - Contact fields stay **flat on the lead**. No `contacts` table until hunt actually produces multiple keepable contacts per company.
 - `acceptedAt`, `copiedAt`, `sentAt` are the metric timestamps — never backfilled.
@@ -260,6 +260,6 @@ Add complexity only when a real need shows up — never in anticipation.
 
 ## Current state (2026-12-14)
 
-Only the API key gate exists (`src/lib/{keys,key-prompt,anthropic}.ts`, `src/app/{layout,key-gate}.tsx`, `src/app/actions/key.ts`), untested — **no `package.json`, Tailwind config, or `globals.css` yet**, so it doesn't run. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
+v0.1 in progress. Done: scaffold (`npm run dev` shows the key gate and unlocking works), `src/db/normalize.ts` + `season.ts` with checks (`npm test`), `src/db/schema.ts` and `src/db/index.ts`, pushed to the team's Supabase project (all three tables exist with RLS on and no policies). Next: workbook import, dev sign-in, `/companies` — one PR each. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
 
 Build order lives in [`ROADMAP.md`](ROADMAP.md): five usable versions — v0.1 the record (foundation, import, `/companies`), v0.2 work the backlog (`team.md`, render, hunt, draft, `/drafts`), v0.3 find new sponsors (search, discover, preview, `/curate`), v0.4 team-ready hardening, v1.0 merge into the TigerRacing system. Import still runs before any discovery, or discovery burns Places calls re-finding the 336 known companies.

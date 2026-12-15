@@ -7,11 +7,14 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc",
-    "test": "tsx --test \"src/**/*.test.ts\""
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.21.0",
+    "drizzle-orm": "0.45.4",
     "next": "16.5.1",
+    "postgres": "4.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -20,6 +23,7 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.16",
     "typescript": "7.0.2"
