@@ -1,10 +1,10 @@
 import Link from 'next/link';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
 import { markReplied, takeOver, undoReject } from '../actions/drafts';
-import { guard } from '../guard';
+import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
 import { CONTACT_CLASS, CONTACT_LABEL, gold, primary, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL } from '../ui';
 import { Act, ContactForm, DraftEditor, RejectLead } from './controls';
@@ -42,9 +42,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   const ids = visible.map((l) => l.id);
   const [h, open] = await Promise.all([
     loadHistory(ids),
-    ids.length
-      ? db.select().from(emails).where(and(inArray(emails.leadId, ids), inArray(emails.status, ['drafted', 'approved'])))
-      : Promise.resolve([] as (typeof emails.$inferSelect)[]),
+    db.select().from(emails).where(and(inArray(emails.leadId, ids), inArray(emails.status, ['drafted', 'approved']))),
   ]);
   const draftOf = new Map(open.map((e) => [e.leadId, e]));
 
@@ -68,7 +66,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   const sel = staged.find((l) => l.id === get('lead')) ?? staged.find((l) => l.stage !== 'done') ?? staged[0];
   const link = (q: Record<string, string>) => `/drafts?${new URLSearchParams({ ...(view && { view }), ...q })}`;
   const undoId = get('undo');
-  const [undone] = undoId ? await db.select({ name: leads.companyName, status: leads.status, by: leads.rejectedBy, at: leads.rejectedAt }).from(leads).where(eq(leads.id, undoId)) : [];
+  const [undone] = undoId ? await db.select({ name: leads.companyName, status: leads.status, by: leads.rejectedBy, fresh: sql<boolean>`${leads.rejectedAt} > ${UNDO_WINDOW}` }).from(leads).where(eq(leads.id, undoId)) : [];
 
   return (
     <div className="flex min-h-screen">
@@ -119,7 +117,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
       </section>
 
       <main className="flex min-w-0 flex-1 flex-col gap-5 px-8 py-6">
-        {undone?.status === 'rejected' && undone.by === me.email && Date.now() - (undone.at?.getTime() ?? 0) < 10 * 60_000 && (
+        {undone?.status === 'rejected' && undone.by === me.email && undone.fresh && (
           <div role="status" className="flex items-center gap-4 self-start rounded-lg bg-zinc-900 px-4 py-2.5 text-[13px] text-white">
             Rejected {undone.name}. It won’t come back after this.
             <Act run={undoReject.bind(null, undoId)} label="Undo" className={gold} />
@@ -154,7 +152,7 @@ function Detail({
     <>
       <header className="flex flex-wrap items-baseline gap-x-3.5 gap-y-2">
         <h2 className="text-xl font-bold">{l.companyName}</h2>
-        <Site website={l.website} domain={l.domain} className="text-[13px] text-tiger hover:underline" />
+        <Site website={l.website} domain={l.domain} className="text-[13px]" />
         <span className="text-xs text-zinc-600">{l.knowsFsae ? 'Knows FSAE' : 'New to FSAE — the draft explains it'}</span>
         {(mine || !l.ownerEmail) && <RejectLead leadId={l.id} view={view} />}
       </header>
@@ -198,14 +196,14 @@ function Detail({
             <span className="font-mono text-[13px]">{l.contactEmail}</span>
           </p>
         )}
-        {!l.contactEmail && !l.huntedAt && <p className="text-zinc-700">Not hunted yet. Automatic contact hunting arrives in v0.2; until then, enter a contact by hand.</p>}
+        {!l.contactEmail && !l.huntedAt && <p className="text-zinc-700">Not hunted yet. Automatic contact hunting isn’t built yet; until then, enter a contact by hand.</p>}
         {!l.contactEmail && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-zinc-700">Dead end: no address on the company&apos;s own pages. Enter one by hand, or render the site in a browser.</p>
             <button disabled className={secondary}>
               Render site in browser
             </button>
-            <span className="text-xs text-zinc-600">Arrives in v0.2. Used {l.escalations} times.</span>
+            <span className="text-xs text-zinc-600">Not built yet. Used {l.escalations} times.</span>
           </div>
         )}
         {mine ? (
@@ -242,7 +240,7 @@ function Detail({
               <button disabled className={secondary}>
                 Write draft
               </button>
-              <span className="text-xs text-zinc-600">Drafting arrives in v0.2.</span>
+              <span className="text-xs text-zinc-600">Drafting isn’t built yet.</span>
             </span>
           )}
         </div>
