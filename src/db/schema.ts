@@ -52,6 +52,8 @@ export const leads = pgTable(
     knowsFsae: boolean('knows_fsae').notNull().default(false),
     acceptedAt: ts('accepted_at'),
     acceptedBy: text('accepted_by'),
+    rejectedAt: ts('rejected_at'), // who rejected, so only they can undo it, and only briefly
+    rejectedBy: text('rejected_by'),
     ownerEmail: text('owner_email'),
     // Hunt, or a member via manual entry
     contactName: text('contact_name'),

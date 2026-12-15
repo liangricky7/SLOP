@@ -4,11 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { Result } from '../actions/companies';
 import { approveDraft, killDraft, markCopied, markSent, rejectLead, saveContact, saveDraft } from '../actions/drafts';
+import { danger, gold, label, primary, secondary } from '../ui';
 
-export const btn = 'inline-flex h-[34px] items-center rounded-md px-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-500';
-export const primary = `${btn} border border-tiger bg-tiger text-white hover:brightness-95`;
-export const secondary = `${btn} border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50`;
-export const danger = `${btn} border border-zinc-300 bg-white text-red-800 hover:bg-red-50`;
 
 function Status({ r }: { r: Result | null }) {
   return (
@@ -64,19 +61,19 @@ export function ContactForm({ leadId }: { leadId: string }) {
   const field = 'h-9 w-full rounded-md border border-zinc-300 bg-white px-2.5 text-sm';
   return (
     <form action={(fd) => start(async () => setR(await saveContact(leadId, fd)))} className="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-4">
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         Name
         <input name="name" placeholder="Optional" className={field} />
       </label>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         Role
         <input name="role" placeholder="Optional" className={field} />
       </label>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         Email
         <input name="email" type="email" className={field} />
       </label>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         How sure?
         <select name="confidence" defaultValue="found" className={field}>
           <option value="found">Found on their site</option>
@@ -120,11 +117,11 @@ export function DraftEditor({ draft }: { draft: Draft }) {
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill[1]}`}>{pill[0]}</span>
         <span className="text-xs text-zinc-600">{pill[2]}</span>
       </div>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         Subject
         <input value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
       </label>
-      <label className="flex flex-col gap-1 text-xs font-semibold text-zinc-700">
+      <label className={label}>
         Body
         <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className={`${field} resize-y leading-relaxed`} />
       </label>
@@ -145,7 +142,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
               return markCopied(draft.id);
             })
           }
-          className={`${btn} border border-[#e0b800] bg-gold text-zinc-900 hover:brightness-95`}
+          className={gold}
         >
           Copy email
         </button>

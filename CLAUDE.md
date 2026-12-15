@@ -18,7 +18,7 @@ Invariants — every feature is subordinate to these:
 1. **Provenance.** No company enters the store unless a real API or the workbook produced it, and **no fact about a company originates with the model**. Every company-specific claim (in `whyRelevant` or a draft's hook) must trace to retrieved text: the fetched page or the API record. No retrieved fact → fall back to generic framing, never invent.
 2. **Cheap before expensive.** Shallow work on everything; slow/costly/blockable work only on human-accepted leads, and it stops if acceptance is withdrawn.
 3. **Confidence over certainty.** Label uncertainty instead of resolving it. A guessed email never looks verified, in data or UI.
-4. **Permanent rejection.** A rejected company never resurfaces. The only reversal is the immediate undo.
+4. **Permanent rejection.** A rejected company never resurfaces. The only reversal is the immediate undo: by the member who rejected it, within 10 minutes.
 5. **Human gates are real.** A member decides what gets pursued (Curate) and what gets sent (Approve). Neither may be defaulted, batched, or auto-confirmed. Every gate decision records **who** made it.
 6. **Sending is manual.** SLOP never transmits email (deliverability + CAN-SPAM). Enforced by absence: no SMTP, mail API, or scheduler in the dependency tree.
 7. **One voice per company.** Two members must never email the same company in the same season. Every accepted lead has one owner; only the owner drafts, approves and marks sent.
@@ -87,7 +87,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
   | `id`, `companyName`, `website`, `nameKey`, `domain`, `provenance`, `discoveredAt` | Discover or Import (insert) |
   | `sheetRow`, `notes`, `sponsorAsk`, `contactMethod`, `locality` | Import |
   | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail` | Preview |
-  | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy` | A member (UI) |
+  | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy`, `rejectedAt`, `rejectedBy` | A member (UI) |
   | `ownerEmail` | Set to the accepter on accept; changed only by an explicit **Take over** (UI) |
   | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |
   | `emails.subject`, `emails.body` (first write) | Draft — then never again |

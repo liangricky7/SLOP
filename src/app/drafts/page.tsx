@@ -6,11 +6,11 @@ import { currentSeason } from '@/db/season';
 import { markReplied, takeOver, undoReject } from '../actions/drafts';
 import { guard } from '../guard';
 import { at, CONTACT_CLASS, CONTACT_LABEL, loadHistory, seasonsIn, SPONSOR_CLASS, SPONSOR_LABEL } from '../history';
-import { Act, ContactForm, DraftEditor, primary, RejectLead } from './controls';
+import { gold, primary, secondary, Site } from '../ui';
+import { Act, ContactForm, DraftEditor, RejectLead } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
-type Stage = 'unresolved' | 'approval' | 'approved' | 'ready' | 'unhunted' | 'dead' | 'unowned' | 'done';
-const GROUPS: [Stage, string][] = [
+const GROUPS = [
   ['unresolved', 'Unresolved · copied, not marked sent'],
   ['approval', 'Needs approval'],
   ['approved', 'Approved, not copied'],
@@ -19,7 +19,8 @@ const GROUPS: [Stage, string][] = [
   ['dead', 'Dead ends'],
   ['unowned', 'Unowned · take over to work them'],
   ['done', 'Done for this season'],
-];
+] as const;
+type Stage = (typeof GROUPS)[number][0];
 // Contact confidence in words plus a border style, never colour alone.
 const BADGE = {
   found: ['Found on their site', 'border-solid border-green-700 bg-green-50 text-green-900'],
@@ -67,7 +68,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   const sel = staged.find((l) => l.id === get('lead')) ?? staged.find((l) => l.stage !== 'done') ?? staged[0];
   const link = (q: Record<string, string>) => `/drafts?${new URLSearchParams({ ...(view && { view }), ...q })}`;
   const undoId = get('undo');
-  const [undone] = undoId ? await db.select({ name: leads.companyName, status: leads.status }).from(leads).where(eq(leads.id, undoId)) : [];
+  const [undone] = undoId ? await db.select({ name: leads.companyName, status: leads.status, by: leads.rejectedBy, at: leads.rejectedAt }).from(leads).where(eq(leads.id, undoId)) : [];
 
   return (
     <div className="flex min-h-screen">
@@ -118,10 +119,10 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
       </section>
 
       <main className="flex min-w-0 flex-1 flex-col gap-5 px-8 py-6">
-        {undone?.status === 'rejected' && (
+        {undone?.status === 'rejected' && undone.by === me.email && Date.now() - (undone.at?.getTime() ?? 0) < 10 * 60_000 && (
           <div role="status" className="flex items-center gap-4 self-start rounded-lg bg-zinc-900 px-4 py-2.5 text-[13px] text-white">
             Rejected {undone.name}. It won’t come back after this.
-            <Act run={undoReject.bind(null, undoId)} label="Undo" className="h-7 rounded-md bg-gold px-3 text-[13px] font-semibold text-zinc-900" />
+            <Act run={undoReject.bind(null, undoId)} label="Undo" className={gold} />
           </div>
         )}
         {sel && <Detail lead={sel} me={me.email} h={h} draft={draftOf.get(sel.id)} blockedWhy={blocked(sel.id)} view={view} />}
@@ -147,17 +148,13 @@ function Detail({
 }) {
   const mine = l.ownerEmail === me;
   const badge = BADGE[l.contactConfidence ?? 'unknown'];
-  const formOnly = /form/i.test(l.contactMethod ?? '');
+  const formOnly = /contact form/i.test(l.contactMethod ?? '');
   const season = currentSeason();
   return (
     <>
       <header className="flex flex-wrap items-baseline gap-x-3.5 gap-y-2">
         <h2 className="text-xl font-bold">{l.companyName}</h2>
-        {l.website && (
-          <a href={/^https?:\/\//i.test(l.website) ? l.website : `https://${l.website}`} target="_blank" rel="noreferrer" className="text-[13px] text-tiger hover:underline">
-            {l.domain ?? l.website}
-          </a>
-        )}
+        <Site website={l.website} domain={l.domain} className="text-[13px] text-tiger hover:underline" />
         <span className="text-xs text-zinc-600">{l.knowsFsae ? 'Knows FSAE' : 'New to FSAE — the draft explains it'}</span>
         {(mine || !l.ownerEmail) && <RejectLead leadId={l.id} view={view} />}
       </header>
@@ -205,7 +202,7 @@ function Detail({
         {!l.contactEmail && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-zinc-700">Dead end: no address on the company&apos;s own pages. Enter one by hand, or render the site in a browser.</p>
-            <button disabled className="h-[34px] rounded-md border border-zinc-200 bg-zinc-100 px-3 text-[13px] font-semibold text-zinc-500">
+            <button disabled className={secondary}>
               Render site in browser
             </button>
             <span className="text-xs text-zinc-600">Arrives in v0.2. Used {l.escalations} times.</span>
@@ -242,7 +239,7 @@ function Detail({
           {blockedWhy && mine && at(h, l.id, season).contact === 'contacted' && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
           {!blockedWhy && mine && !formOnly && (
             <span className="flex items-center gap-2">
-              <button disabled className="h-[34px] rounded-md border border-zinc-200 bg-zinc-100 px-3 text-[13px] font-semibold text-zinc-500">
+              <button disabled className={secondary}>
                 Write draft
               </button>
               <span className="text-xs text-zinc-600">Drafting arrives in v0.2.</span>

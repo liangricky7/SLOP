@@ -3,6 +3,7 @@
 import Form from 'next/form';
 import { useState, useTransition } from 'react';
 import { setSponsor } from '../actions/companies';
+import { SPONSOR_LABEL, type Sponsor } from '../history';
 
 /** A GET form that applies each select as soon as it changes; the search box applies on Enter. */
 export function FilterForm({ children }: { children: React.ReactNode }) {
@@ -33,10 +34,11 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
         }}
         className="h-7 rounded-md border border-zinc-300 bg-white px-1.5 text-xs"
       >
-        <option value="prospect">Prospect</option>
-        <option value="in_talks">In talks</option>
-        <option value="sponsor">Sponsor</option>
-        <option value="declined">Declined</option>
+        {(Object.keys(SPONSOR_LABEL) as Sponsor[]).map((k) => (
+          <option key={k} value={k}>
+            {SPONSOR_LABEL[k]}
+          </option>
+        ))}
       </select>
       <span role="status" className="text-[11px] text-zinc-600">
         {msg}
