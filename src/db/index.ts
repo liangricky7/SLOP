@@ -13,7 +13,6 @@ if (!url) throw new Error('DATABASE_URL is not set. Copy .env.example to .env.lo
 // Survives Next dev HMR, which would otherwise open a new pool on every save.
 const g = globalThis as unknown as { slopSql?: postgres.Sql };
 // prepare: false — Supabase's transaction pooler can't hold prepared statements.
-g.slopSql ??= postgres(url, { prepare: false, max: 5 });
+g.slopSql ??= postgres(url, { prepare: false });
 
 export const db = drizzle(g.slopSql, { schema });
-export { schema };

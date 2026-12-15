@@ -6,11 +6,14 @@
 
 const SUFFIX = /\s+(inc|llc|co|corp|ltd)$/;
 
-/** Lowercase, `&` → `and`, punctuation stripped, trailing Inc/LLC/Co/Corp/Ltd dropped. */
+/** Lowercase, accents folded, `&` → `and`, punctuation stripped, trailing Inc/LLC/Co/Corp/Ltd dropped. */
 export function normalizeCompany(name: string): string {
   let s = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
+    .replace(/['’.]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -18,13 +21,16 @@ export function normalizeCompany(name: string): string {
   return s;
 }
 
-/** Bare hostname without `www.`, or null when there's no usable website. */
+// A profile page on one of these says nothing about the company's own domain.
+const NOT_A_COMPANY_SITE = new Set(['facebook.com', 'linkedin.com', 'instagram.com', 'x.com', 'twitter.com', 'yelp.com', 'google.com']);
+
+/** Bare hostname without `www.` or a trailing dot, or null when there's no usable company website. */
 export function normalizeDomain(website: string | null | undefined): string | null {
   const raw = website?.trim().toLowerCase();
   if (!raw) return null;
   try {
-    const host = new URL(raw.includes('://') ? raw : `http://${raw}`).hostname.replace(/^www\./, '');
-    return host.includes('.') ? host : null;
+    const host = new URL(raw.includes('://') ? raw : `http://${raw}`).hostname.replace(/^www\./, '').replace(/\.$/, '');
+    return host.includes('.') && !NOT_A_COMPANY_SITE.has(host) ? host : null;
   } catch {
     return null;
   }
@@ -32,8 +38,11 @@ export function normalizeDomain(website: string | null | undefined): string | nu
 
 export type CompanyIdentity = { nameKey: string; domain: string | null };
 
+/** Throws on a name that normalizes to nothing: two such rows would otherwise "match" each other. */
 export function identityOf(name: string, website?: string | null): CompanyIdentity {
-  return { nameKey: normalizeCompany(name), domain: normalizeDomain(website) };
+  const nameKey = normalizeCompany(name);
+  if (!nameKey) throw new Error(`Company name "${name}" has no letters or digits to match on.`);
+  return { nameKey, domain: normalizeDomain(website) };
 }
 
 /**

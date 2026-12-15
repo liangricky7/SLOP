@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, check, integer, jsonb, pgTable, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 // Each column's sole writer is listed in CLAUDE.md ("One writer per field"). Check it before writing one.
 
@@ -10,7 +10,8 @@ const oneOf = (col: string, values: readonly string[]) =>
 
 export const LEAD_STATUS = ['discovered', 'accepted', 'rejected'] as const;
 export const PREVIEW_BASIS = ['fetched', 'metadata'] as const;
-export const CONFIDENCE = ['verified', 'found', 'guessed', 'none'] as const;
+// 'verified' is deliberately absent: nothing may write it until the spec defines what earns it.
+export const CONFIDENCE = ['found', 'guessed', 'none'] as const;
 export const CONTACT_SOURCE = ['preview', 'hunt', 'manual'] as const;
 export const EMAIL_STATUS = ['drafted', 'approved', 'sent', 'replied'] as const;
 export const SPONSOR_STATUS = ['in_talks', 'sponsor', 'declined'] as const;
@@ -62,8 +63,6 @@ export const leads = pgTable(
     escalations: integer('escalations').notNull().default(0),
   },
   (t) => [
-    index('leads_name_key_idx').on(t.nameKey),
-    index('leads_status_idx').on(t.status),
     check('leads_status_chk', oneOf('status', LEAD_STATUS)),
     check('leads_preview_basis_chk', sql`preview_basis is null or ${oneOf('preview_basis', PREVIEW_BASIS)}`),
     check('leads_confidence_chk', sql`contact_confidence is null or ${oneOf('contact_confidence', CONFIDENCE)}`),
@@ -91,10 +90,9 @@ export const emails = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [
-    index('emails_lead_idx').on(t.leadId),
-    index('emails_season_idx').on(t.season),
     check('emails_status_chk', oneOf('status', EMAIL_STATUS)),
     check('emails_sent_has_season_chk', sql`status not in ('sent', 'replied') or season is not null`),
+    check('emails_season_format_chk', sql`season is null or season ~ '^[0-9]{4}-[0-9]{2}$'`),
   ],
 ).enableRLS();
 
@@ -112,5 +110,6 @@ export const sponsorships = pgTable(
   (t) => [
     uniqueIndex('sponsorships_lead_season_uq').on(t.leadId, t.season),
     check('sponsorships_status_chk', oneOf('status', SPONSOR_STATUS)),
+    check('sponsorships_season_format_chk', sql`season ~ '^[0-9]{4}-[0-9]{2}$'`),
   ],
 ).enableRLS();

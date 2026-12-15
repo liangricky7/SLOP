@@ -12,7 +12,8 @@ import { requireKey } from './keys';
  * or to an `ant auth login` profile on disk.
  */
 export function anthropic(): Anthropic {
-  return new Anthropic({ apiKey: requireKey() });
+  // baseURL pinned too: a stray ANTHROPIC_BASE_URL in the environment must not redirect the key.
+  return new Anthropic({ apiKey: requireKey(), baseURL: 'https://api.anthropic.com' });
 }
 
 /** Haiku 4.5 -- bulk grunt work: query planning, relevance scoring, contact extraction. */

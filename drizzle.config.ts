@@ -1,9 +1,10 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'drizzle-kit';
 
-process.loadEnvFile('.env.local');
+if (existsSync('.env.local')) process.loadEnvFile('.env.local');
 
 export default defineConfig({
   dialect: 'postgresql',
   schema: './src/db/schema.ts',
-  dbCredentials: { url: process.env.DATABASE_URL! },
+  dbCredentials: { url: process.env.DATABASE_URL ?? '' },
 });

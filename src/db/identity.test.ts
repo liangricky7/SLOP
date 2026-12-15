@@ -27,3 +27,13 @@ test('season flips on August 1 (UTC)', () => {
   assert.equal(seasonOf(new Date('2027-01-15T12:00:00Z')), '2026-27');
   assert.equal(seasonOf(new Date('2099-09-01T00:00:00Z')), '2099-00');
 });
+
+test('review fixes: accents, apostrophes, initials, empty names, invalid dates', () => {
+  assert.equal(normalizeCompany("Lowe's"), normalizeCompany('Lowes'));
+  assert.equal(normalizeCompany('A.B.C. Supply'), normalizeCompany('ABC Supply'));
+  assert.equal(normalizeCompany('Nestlé'), normalizeCompany('Nestle'));
+  assert.throws(() => identityOf('!!!'));
+  assert.equal(normalizeDomain('acme.com.'), 'acme.com');
+  assert.equal(normalizeDomain('https://www.facebook.com/acmeinc'), null);
+  assert.throws(() => seasonOf(new Date('not a date')));
+});

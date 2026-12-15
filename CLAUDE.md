@@ -58,7 +58,7 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 
 | Label | Meaning |
 |---|---|
-| `verified` | **No producer yet.** Nothing — hunt or human — may write it until we define what earns it |
+| `verified` | **No producer yet.** Nothing — hunt or human — may write it until we define what earns it. The database check constraint refuses it until then |
 | `found` | Address appears literally on a page the company controls. Cap for anything built from `previewEmail` |
 | `guessed` | Inferred pattern (`first.last@domain`). Common, often wrong |
 | `none` | Nothing usable → Dead End (`huntedAt IS NOT NULL AND contactConfidence = 'none'` — derived, no flag column) |
@@ -97,7 +97,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
 - **Concurrent members:** every gate write is a conditional update on the state the member saw (`UPDATE … WHERE status = 'discovered'`). Zero rows updated means someone else got there first: the UI drops the row and says who decided, never overwrites.
 - **One DB connection owner:** `src/db/index.ts` is the only place a connection is built (Drizzle over `postgres`, one pool per process, `DATABASE_URL` from `.env.local`; with Supabase's transaction pooler set `prepare: false`). Nobody else opens a connection or imports a Supabase client for data. Multi-row writes that must land together use a transaction.
 - **Database is server-only.** The browser never talks to Supabase for data. **Enable RLS on every table with no policies**, so Supabase's auto-generated public API can read nothing; the app connects as the database owner, which bypasses RLS.
-- **One identity rule:** `normalizeCompany()`, `normalizeDomain()` and `sameCompany()` in `src/db/normalize.ts` are the only de-dup comparison. Company: lowercase, `&` → `and`, strip punctuation, drop trailing `Inc`/`LLC`/`Co`/`Corp`/`Ltd`. Every lead stores `nameKey` and `domain`. Two companies are the same when their `nameKey`s match and their domains don't disagree — a missing domain on either side still matches, because many workbook rows have no website. If Import and Discover compare differently, the 336 sheet companies never match and Discovery re-pays for all of them.
+- **One identity rule:** `normalizeCompany()`, `normalizeDomain()` and `sameCompany()` in `src/db/normalize.ts` are the only de-dup comparison. Company: lowercase, fold accents, `&` → `and`, delete apostrophes and periods, other punctuation → space, drop trailing `Inc`/`LLC`/`Co`/`Corp`/`Ltd`. Every lead stores `nameKey` and `domain`. Two companies are the same when their `nameKey`s match and their domains don't disagree — a missing domain on either side still matches, because many workbook rows have no website. A social or directory profile (Facebook, LinkedIn, Yelp…) counts as no domain. If Import and Discover compare differently, the 336 sheet companies never match and Discovery re-pays for all of them.
 - **Renderer port:** all page fetching goes through one `Renderer` interface in `src/lib/render.ts`. No pipeline module imports `fetch`/Cheerio/Playwright for pages directly. The cheap adapter is the only automatic one.
 - **Identity port:** `src/lib/auth.ts` exports `currentMember(): Promise<{ email, name } | null>` and is the **only** module that knows how sign-in works. Everything else identifies people by **email** (stored as text, no users table), so swapping in the TigerRacing system's identity later is a one-file change.
 - **Team context is read per invocation:** every AI stage reads `context/team.md` when it runs — never cached in a module constant. Missing or empty file is a hard error naming the file.
@@ -154,7 +154,7 @@ Members sign in so gate decisions and ownership have a name on them. **The sign-
 
 - Dev: Supabase Auth with Google OAuth, via `@supabase/ssr`, **server-side only**. Allowed members = the comma-separated `ALLOWED_EMAILS` in `.env.local`; anyone else is refused after sign-in.
 - All of it lives in `src/lib/auth.ts` plus the callback route `src/app/auth/callback/route.ts`. Nothing else imports Supabase Auth. No roles, no invites, no profile pages, no member table.
-- The root layout checks `currentMember()` per request (after the key gate), so sign-in covers every route.
+- The root layout checks `currentMember()` per request (after the key gate) to show the sign-in screen; the data-layer guard enforces it, as for the key.
 - Batch scripts run as the person at the terminal and record no member; their provenance is enough.
 
 ## API key gate
@@ -163,7 +163,7 @@ Members sign in so gate decisions and ownership have a name on them. **The sign-
 
 - `src/lib/keys.ts` — holds the key on `globalThis` (survives HMR) and **deletes `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` from `process.env` at load**, so a stray `.env.local` entry or `ant auth login` profile can't satisfy the gate.
 - `src/lib/anthropic.ts` — builds a client per call with an explicit `apiKey`. **Never cache the client in a module singleton** (it outlives `clearKey()`).
-- `src/app/layout.tsx` — checks `hasKey()` per request in the root layout, so the gate covers every route.
+- `src/app/layout.tsx` — checks `hasKey()` per request and shows the gate instead of the UI. **That is the UI only**: a Next layout doesn't stop pages or server actions from running or from sending data. Every data read and every server action calls one guard in the data layer that requires the key (and, once sign-in exists, the member) before touching the database.
 - `src/lib/key-prompt.ts` — `boot()` prompts on a TTY with echo off; refuses piped stdin (shell history).
 
 Each process holds its own key — the Next server and each tsx run prompt separately. On a shared server the first member to unlock it unlocks it for everyone until restart. This only works on a **long-running** Node server, not serverless (see open questions). Tavily / Google Places keys, `DATABASE_URL` and the Supabase Auth keys stay in `.env.local`.

@@ -11,8 +11,9 @@ export const metadata: Metadata = {
   title: 'Sponsorship Lead Outreach Pipeline',
 };
 
-// The gate is checked per request in the root layout, so it covers every route
-// including ones added later. There is no way to render a page around it.
+// The layout swaps the whole UI for the key gate, but per the Next docs a layout
+// does NOT stop pages or actions from running. Anything that reads or writes data
+// must check access itself, at the data layer (see CLAUDE.md, API key gate).
 // connection() opts every route out of static prerendering, so the gate is
 // never baked into build output with whatever key state the build had.
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
