@@ -3,7 +3,7 @@
 import Form from 'next/form';
 import { useState, useTransition } from 'react';
 import { setSponsor } from '../actions/companies';
-import { SPONSOR_LABEL, type Sponsor } from '../history';
+import { SPONSOR_LABEL, type Sponsor } from '../ui';
 
 /** A GET form that applies each select as soon as it changes; the search box applies on Enter. */
 export function FilterForm({ children }: { children: React.ReactNode }) {

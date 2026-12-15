@@ -3,8 +3,8 @@ import { db } from '@/db';
 import { leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
-import { at, CONTACT_CLASS, CONTACT_LABEL, loadHistory, seasonsIn, SPONSOR_CLASS, SPONSOR_LABEL, type Contact, type Sponsor } from '../history';
-import { label, Site } from '../ui';
+import { at, loadHistory, seasonsIn } from '../history';
+import { CONTACT_CLASS, CONTACT_LABEL, label, Site, SPONSOR_CLASS, SPONSOR_LABEL, type Contact, type Sponsor } from '../ui';
 import { FilterForm, SponsorSelect } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
