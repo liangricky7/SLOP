@@ -1,14 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  /* Neutrals share one cool, faintly purple hue. */
+  --color-paper: #f6f5f8;
+  --color-ink: #1d1a24;
+  --color-line: #e3e0ea;
+  --color-muted: #625d6e;
+  /* LSU: purple = selection and primary action; gold = "your next step", nothing else. */
   --color-tiger: #461d7c;
-  --color-tiger-tint: #f1ecf8;
+  --color-tiger-tint: #f0ebf7;
   --color-gold: #fdd023;
+  --color-gold-tint: #fff8d6;
+}
+
+body {
+  font-variant-numeric: tabular-nums;
 }
 
 /* One visible focus style everywhere: gold ring outlined in purple. */
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--color-gold), 0 0 0 4px var(--color-tiger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
 }

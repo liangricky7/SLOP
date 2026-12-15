@@ -5,7 +5,7 @@ import { fold } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, label, Site, SPONSOR_CLASS, SPONSOR_LABEL, type Contact, type Sponsor } from '../ui';
+import { CONTACT_CLASS, CONTACT_LABEL, field, label, Site, SPONSOR_CLASS, SPONSOR_LABEL, who, type Contact, type Sponsor } from '../ui';
 import { FilterForm, SponsorSelect } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
@@ -39,18 +39,36 @@ export default async function Companies({ searchParams }: { searchParams: Promis
   const unreviewed = (c: (typeof all)[number]) => c.status === 'discovered' && !h.has(c.id);
   const counted = all.filter((c) => !unreviewed(c));
   const chips = [
-    { label: 'Contacted', key: 'contact', value: 'contacted', n: counted.filter((c) => now(c.id).contact !== 'none').length },
+    { label: 'All', key: '', value: '', n: all.length },
+    { label: 'Emailed', key: 'contact', value: 'contacted', n: counted.filter((c) => now(c.id).contact !== 'none').length },
     { label: 'Replied', key: 'contact', value: 'replied', n: counted.filter((c) => now(c.id).contact === 'replied').length },
     { label: 'Sponsors', key: 'sponsor', value: 'sponsor', n: counted.filter((c) => now(c.id).sponsor === 'sponsor').length },
     { label: 'Declined', key: 'sponsor', value: 'declined', n: counted.filter((c) => now(c.id).sponsor === 'declined').length },
-    { label: 'Not contacted', key: 'contact', value: 'none', n: counted.filter((c) => now(c.id).contact === 'none').length },
+    { label: 'Not emailed', key: 'contact', value: 'none', n: counted.filter((c) => now(c.id).contact === 'none').length },
   ];
-  const href = (key: string, value: string) => {
-    const u = new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1]));
-    if (u.get(key) === value) u.delete(key);
-    else u.set(key, value);
+  const params = () => new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1]));
+  /** A Show option replaces both status filters: one click, one meaning, never a stacked dead end. */
+  const show = (key: string, value: string) => {
+    const u = params();
+    u.delete('contact');
+    u.delete('sponsor');
+    if (key) u.set(key, value);
     return `/companies?${u}`;
   };
+  const shown = (key: string, value: string) => (key ? get(key) === value && !get(key === 'contact' ? 'sponsor' : 'contact') : !fContact && !fSponsor);
+  // Every filter in effect besides the season, in words, each removable.
+  const without = (key: string) => {
+    const u = params();
+    u.delete(key);
+    return `/companies?${u}`;
+  };
+  const active = [
+    q && ['q', `Name has “${q}”`],
+    fContact && ['contact', `Email: ${CONTACT_LABEL[fContact as Contact]}`],
+    fSponsor && ['sponsor', `Sponsor status: ${SPONSOR_LABEL[fSponsor as Sponsor]}`],
+    fPipe && ['pipeline', `Pipeline: ${PIPELINE[fPipe as keyof typeof PIPELINE]}`],
+    fOwner && ['owner', `Owner: ${fOwner === 'me' ? 'You' : 'Unclaimed'}`],
+  ].filter(Boolean) as [string, string][];
 
   const rows = all
     .filter((c) => {
@@ -80,21 +98,23 @@ export default async function Companies({ searchParams }: { searchParams: Promis
     : group === 'contact'
       ? [
           // Same rule as the Not contacted count: a discovered lead with no history hasn't been dealt with yet.
-          ...CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k && (k !== 'none' || !unreviewed(c))) })),
+          ...CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Emailed, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k && (k !== 'none' || !unreviewed(c))) })),
           { title: 'Discovered, not reviewed yet', rows: rows.filter(unreviewed) },
         ]
     : [{ title: '', rows }];
 
-  const select = 'h-8 rounded-md border border-zinc-300 bg-white px-2 text-[13px] font-normal text-zinc-900';
+  const select = `${field} h-8 w-auto font-normal`;
 
   return (
-    <main className="flex flex-col gap-4 px-8 py-6">
+    <main className="flex flex-col gap-4 px-8 py-7">
       {/* keyed by the query, so the selects show the URL's filters after a count is clicked (FilterForm puts focus back) */}
       <FilterForm key={new URLSearchParams(p as Record<string, string>).toString()}>
-        <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="text-xl font-bold">Companies</h1>
-          <span className="text-zinc-600">Who was contacted, and who sponsored, season by season</span>
-          <label className="ml-auto inline-flex items-center gap-2 text-[13px] font-semibold">
+        <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <div className="flex flex-col gap-1">
+            <h1 className="text-2xl font-bold">Companies</h1>
+            <span className="text-muted">Every company SLOP knows, who emailed it, and who sponsors us, season by season.</span>
+          </div>
+          <label className="ml-auto inline-flex items-center gap-2 text-[14px] font-semibold">
             Season
             <select name="season" defaultValue={season} className={select}>
               {seasons.map((s) => (
@@ -107,34 +127,36 @@ export default async function Companies({ searchParams }: { searchParams: Promis
           </label>
         </header>
 
-        <div role="group" aria-label="Season summary — each count filters the table" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={`Show companies by their ${season} status`} className="flex flex-wrap items-center gap-2">
+          <span className="text-[14px] font-semibold">Show</span>
           {chips.map((c) => {
-            const on = get(c.key) === c.value;
+            const on = shown(c.key, c.value);
             return (
               <Link
                 key={c.label}
-                href={href(c.key, c.value)}
+                href={show(c.key, c.value)}
                 aria-current={on ? 'true' : undefined}
-                className={`flex min-w-28 flex-col gap-0.5 rounded-lg px-3 py-2 ${on ? 'border-[1.5px] border-tiger bg-tiger-tint' : 'border border-zinc-200 bg-white hover:border-zinc-300'}`}
+                className={`inline-flex items-baseline gap-1.5 rounded-full border px-3 py-1 text-[14px] ${on ? 'border-tiger bg-tiger font-semibold text-white' : 'border-line bg-white hover:border-zinc-400'}`}
               >
-                <span className="text-xl font-bold tabular-nums">{c.n}</span>
-                <span className="text-xs font-semibold">{c.label}</span>
+                {c.label}
+                <span className={on ? 'text-white/80' : 'text-muted'}>{c.n}</span>
               </Link>
             );
           })}
+          <span className="text-[13px] text-muted">in {season}</span>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 bg-white px-3.5 py-3">
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-white px-3.5 py-3">
           <label className={`${label} min-w-48 flex-1`}>
             Search
             <input name="q" type="search" defaultValue={q} placeholder="Company name, then Enter" className={select} />
           </label>
           <label className={label}>
-            Contact ({season})
+            Email ({season})
             <select name="contact" defaultValue={fContact} className={select}>
               <option value="">Any</option>
-              <option value="none">Not contacted</option>
-              <option value="contacted">Contacted</option>
+              <option value="none">Not emailed</option>
+              <option value="contacted">Emailed</option>
               <option value="replied">Replied</option>
             </select>
           </label>
@@ -165,7 +187,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
             <select name="owner" defaultValue={fOwner} className={select}>
               <option value="">Anyone</option>
               <option value="me">Me</option>
-              <option value="none">Unowned</option>
+              <option value="none">Unclaimed</option>
             </select>
           </label>
           <label className={label}>
@@ -187,9 +209,25 @@ export default async function Companies({ searchParams }: { searchParams: Promis
         </div>
       </FilterForm>
 
+      {active.length > 0 && (
+        <p className="-mt-1 flex flex-wrap items-center gap-2 text-[14px]">
+          <span className="text-muted">
+            {rows.length} of {all.length} companies, filtered by
+          </span>
+          {active.map(([k, t]) => (
+            <Link key={k} href={without(k)} aria-label={`Remove filter: ${t}`} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-0.5 hover:border-zinc-400">
+              {t} <span aria-hidden className="text-muted">×</span>
+            </Link>
+          ))}
+          <Link href={`/companies?${new URLSearchParams({ season, ...(sort && { sort }), ...(group && { group }) })}`} className="font-semibold text-tiger hover:underline">
+            Clear all filters
+          </Link>
+        </p>
+      )}
+
       {all.length === 0 ? (
         <Empty>
-          No companies yet. Find some in a terminal with <code className="rounded bg-zinc-100 px-1.5 py-0.5">npm run discover</code> (the workbook import isn&apos;t merged yet).
+          No companies yet. Find some in a terminal with <code className="rounded bg-line px-1.5 py-0.5">npm run discover</code> (the workbook import isn&apos;t merged yet).
         </Empty>
       ) : rows.length === 0 ? (
         <Empty>
@@ -204,45 +242,63 @@ export default async function Companies({ searchParams }: { searchParams: Promis
           .map((g) => (
             <section key={g.title} className="flex flex-col gap-2">
               {g.title && (
-                <h2 className="mt-2 text-[13px] font-bold text-zinc-700">
+                <h2 className="mt-2 text-[13px] font-bold text-muted">
                   {g.title} · {g.rows.length}
                 </h2>
               )}
-              <div className="max-h-[75vh] overflow-auto rounded-lg border border-zinc-200 bg-white">
+              <div className="max-h-[75vh] overflow-auto rounded-lg border border-line bg-white">
                 <table className="w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
                   <thead>
                     <tr>
                       {['Company', 'Pipeline', 'Owner'].map((t) => (
-                        <th key={t} scope="col" className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-left text-xs font-semibold text-zinc-700">
+                        <th key={t} scope="col" className="sticky top-0 z-10 border-b border-line bg-paper px-3 py-2 text-left text-xs font-semibold text-muted">
                           {t}
                         </th>
                       ))}
                       {seasons.map((s) => (
-                        <th key={s} scope="col" className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-left text-xs font-semibold text-zinc-700">
-                          <span className={s === season ? '-ml-1.5 rounded bg-tiger-tint px-1.5 py-0.5 text-tiger' : ''}>{s}</span>
+                        <th key={s} scope="col" className="sticky top-0 z-10 border-b border-line bg-paper px-3 py-2 text-left text-xs font-semibold text-muted">
+                          <span className={`block ${s === season ? 'text-tiger' : ''}`}>{s}{s === season ? ' (shown)' : ''}</span>
+                          <span className="block font-normal text-muted">Email / sponsor status</span>
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {g.rows.map((c) => (
-                      <tr key={c.id} className="hover:bg-zinc-50">
-                        <th scope="row" className="border-b border-zinc-100 px-3 py-2.5 text-left align-top font-normal">
-                          <span className="block font-semibold">{c.name}</span>
+                      <tr key={c.id} className="hover:bg-paper">
+                        <th scope="row" className="border-b border-line px-3 py-2.5 text-left align-top font-normal">
+                          {c.status === 'accepted' ? (
+                            <Link href={`/drafts?view=all&lead=${c.id}`} className="block font-semibold hover:text-tiger hover:underline" title="Open in Outreach">
+                              {c.name}
+                            </Link>
+                          ) : (
+                            <span className="block font-semibold">{c.name}</span>
+                          )}
                           <Site website={c.website} domain={c.domain} className="text-xs" />
                         </th>
-                        <td className="border-b border-zinc-100 px-3 py-2.5 align-top text-xs">
-                          <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-zinc-600' : ''}>{PIPELINE[c.status]}</span>
+                        <td className="border-b border-line px-3 py-2.5 align-top text-xs">
+                          <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-muted' : ''}>{PIPELINE[c.status]}</span>
                         </td>
-                        <td className="border-b border-zinc-100 px-3 py-2.5 align-top text-zinc-700">{c.owner === me.email ? 'You' : (c.owner ?? '—')}</td>
+                        <td className="border-b border-line px-3 py-2.5 align-top">
+                          {c.owner ? who(c.owner, me.email) : c.status === 'accepted' && now(c.id).contact === 'none' && now(c.id).sponsor !== 'sponsor' && now(c.id).sponsor !== 'declined' ? (
+                            <Link href={`/drafts?lead=${c.id}`} className="font-semibold text-tiger hover:underline">
+                              Unclaimed: claim it
+                            </Link>
+                          ) : (
+                            <span className="text-muted">{c.status === 'accepted' ? 'Unclaimed' : '—'}</span>
+                          )}
+                        </td>
                         {seasons.map((s) => {
                           const cell = at(h, c.id, s);
                           return (
-                            <td key={s} className={`border-b border-zinc-100 px-3 py-2.5 align-top ${s === season ? 'bg-[#fbfafd]' : ''}`}>
+                            <td key={s} className={`border-b border-line px-3 py-2.5 align-top ${s === season ? 'bg-[#fbfafd]' : ''}`}>
                               <div className="flex flex-col items-start gap-1">
                                 <span className={`rounded px-1.5 text-xs font-semibold ${CONTACT_CLASS[cell.contact]}`}>{CONTACT_LABEL[cell.contact]}</span>
                                 {s === season ? (
-                                  <SponsorSelect leadId={c.id} season={s} value={cell.sponsor} label={`Sponsor status for ${c.name}, ${s}`} />
+                                  <>
+                                    <span className="text-[12px] text-muted">Sponsor status</span>
+                                    <SponsorSelect leadId={c.id} season={s} value={cell.sponsor} label={`Sponsor status for ${c.name}, ${s}`} />
+                                  </>
                                 ) : (
                                   <span className={`text-xs ${SPONSOR_CLASS[cell.sponsor]}`}>{SPONSOR_LABEL[cell.sponsor]}</span>
                                 )}
@@ -263,5 +319,5 @@ export default async function Companies({ searchParams }: { searchParams: Promis
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-lg border border-zinc-200 bg-white p-6 text-zinc-700">{children}</div>;
+  return <div className="rounded-lg border border-line bg-white p-6 text-muted">{children}</div>;
 }
