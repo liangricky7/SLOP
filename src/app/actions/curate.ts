@@ -1,11 +1,12 @@
 'use server';
 
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
 import { guard } from '../guard';
 import type { Result } from './companies';
+import { UNDO_WINDOW } from './drafts';
 
 export type Decision = 'accept' | 'fsae' | 'reject';
 
@@ -13,28 +14,33 @@ export type Decision = 'accept' | 'fsae' | 'reject';
 export async function decide(leadId: string, kind: Decision): Promise<Result> {
   const me = await guard();
   const undecided = and(eq(leads.id, leadId), eq(leads.status, 'discovered'), isNotNull(leads.relevance));
-  const rows =
-    kind === 'reject'
-      ? await db.update(leads).set({ status: 'rejected' }).where(undecided).returning({ id: leads.id })
-      : await db
-          .update(leads)
-          .set({ status: 'accepted', knowsFsae: kind === 'fsae', acceptedAt: new Date(), acceptedBy: me.email, ownerEmail: me.email })
-          .where(undecided)
-          .returning({ id: leads.id });
+  const rows = await db
+    .update(leads)
+    .set(
+      kind === 'reject'
+        ? { status: 'rejected', rejectedAt: new Date(), rejectedBy: me.email }
+        : { status: 'accepted', knowsFsae: kind === 'fsae', acceptedAt: new Date(), acceptedBy: me.email, ownerEmail: me.email },
+    )
+    .where(undecided)
+    .returning({ id: leads.id });
   if (!rows.length) {
-    const [now] = await db.select({ status: leads.status, by: leads.acceptedBy }).from(leads).where(eq(leads.id, leadId));
-    return { ok: false, message: now?.status === 'accepted' ? `Already accepted by ${now.by ?? 'someone'}.` : now?.status === 'rejected' ? 'Already rejected by someone.' : 'This lead is gone.' };
+    const [now] = await db.select({ status: leads.status, by: leads.acceptedBy, rejectedBy: leads.rejectedBy }).from(leads).where(eq(leads.id, leadId));
+    return { ok: false, message: now?.status === 'accepted' ? `Already accepted by ${now.by ?? 'someone'}.` : now?.status === 'rejected' ? `Already rejected by ${now.rejectedBy ?? 'someone'}.` : 'This lead is gone.' };
   }
   revalidatePath('/', 'layout');
   return { ok: true, message: kind === 'reject' ? 'Rejected. It won’t come back after this.' : 'Accepted. It’s yours.' };
 }
 
-/** The immediate undo: only your own decision, only while nothing else has changed it. */
+/** The immediate undo: only your own decision, only while nothing else has changed it (rejections: within the window). */
 export async function undoDecision(leadId: string, kind: Decision): Promise<Result> {
   const me = await guard();
   const rows =
     kind === 'reject'
-      ? await db.update(leads).set({ status: 'discovered' }).where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'))).returning({ id: leads.id })
+      ? await db
+          .update(leads)
+          .set({ status: 'discovered', rejectedAt: null, rejectedBy: null })
+          .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW)))
+          .returning({ id: leads.id })
       : await db
           .update(leads)
           .set({ status: 'discovered', knowsFsae: false, acceptedAt: null, acceptedBy: null, ownerEmail: null })
