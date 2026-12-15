@@ -1,6 +1,29 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "slop-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3000 }
+    {
+      "name": "slop-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "slop-dev-test",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "ALLOWED_EMAILS=dev@example.test",
+        "npx",
+        "next",
+        "dev",
+        "-H",
+        "localhost",
+        "-p",
+        "3002"
+      ],
+      "port": 3002
+    }
   ]
 }
