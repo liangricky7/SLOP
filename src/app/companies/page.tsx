@@ -4,6 +4,7 @@ import { leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
 import { at, CONTACT_CLASS, CONTACT_LABEL, loadHistory, seasonsIn, SPONSOR_CLASS, SPONSOR_LABEL, type Contact, type Sponsor } from '../history';
+import { label, Site } from '../ui';
 import { FilterForm, SponsorSelect } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
@@ -46,6 +47,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
       const { contact, sponsor } = now(c.id);
       if (q && !c.name.toLowerCase().includes(q.toLowerCase())) return false;
       if (fContact === 'contacted' ? contact === 'none' : fContact && contact !== fContact) return false;
+      if (fContact === 'none' && c.status === 'discovered' && !h.has(c.id)) return false; // same rule as the count
       if (fSponsor && sponsor !== fSponsor) return false;
       if (fPipe && c.status !== fPipe) return false;
       if (fOwner === 'me' ? c.owner !== me.email : fOwner === 'none' && c.owner) return false;
@@ -65,11 +67,10 @@ export default async function Companies({ searchParams }: { searchParams: Promis
 
   const groups =
     group === 'sponsor' ? SPONSOR_ORDER.map((k) => ({ title: `${SPONSOR_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).sponsor === k) }))
-    : group === 'contact' ? CONTACT_ORDER.map((k) => ({ title: `${CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k) }))
+    : group === 'contact' ? CONTACT_ORDER.map((k) => ({ title: `${k === 'contacted' ? 'Contacted, no reply' : CONTACT_LABEL[k]} in ${season}`, rows: rows.filter((c) => now(c.id).contact === k) }))
     : [{ title: '', rows }];
 
   const select = 'h-8 rounded-md border border-zinc-300 bg-white px-2 text-[13px] font-normal text-zinc-900';
-  const label = 'flex flex-col gap-1 text-xs font-semibold text-zinc-700';
 
   return (
     <main className="flex flex-col gap-4 px-8 py-6">
@@ -213,11 +214,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
                       <tr key={c.id} className="hover:bg-zinc-50">
                         <th scope="row" className="border-b border-zinc-100 px-3 py-2.5 text-left align-top font-normal">
                           <span className="block font-semibold">{c.name}</span>
-                          {c.website && (
-                            <a href={/^https?:\/\//i.test(c.website) ? c.website : `https://${c.website}`} target="_blank" rel="noreferrer" className="text-xs text-tiger hover:underline">
-                              {c.domain ?? c.website}
-                            </a>
-                          )}
+                          <Site website={c.website} domain={c.domain} className="text-xs text-tiger hover:underline" />
                         </th>
                         <td className="border-b border-zinc-100 px-3 py-2.5 align-top text-xs">
                           <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-zinc-600' : ''}>{PIPELINE[c.status]}</span>

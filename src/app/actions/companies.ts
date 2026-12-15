@@ -6,7 +6,7 @@ import { db } from '@/db';
 import { SPONSOR_STATUS, sponsorships } from '@/db/schema';
 import { guard } from '../guard';
 
-export type Result = { ok: true; message: string } | { ok: false; message: string };
+export type Result = { ok: boolean; message: string };
 
 /** Set one company's sponsor status for one season, recording who. "prospect" removes the row. */
 export async function setSponsor(leadId: string, season: string, value: string): Promise<Result> {

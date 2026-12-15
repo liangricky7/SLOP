@@ -1,0 +1,19 @@
+// Shared look for every screen. Plain classes and one hookless component, usable from server and client.
+
+export const label = 'flex flex-col gap-1 text-xs font-semibold text-zinc-700';
+export const btn =
+  'inline-flex h-[34px] items-center gap-2 rounded-md px-3 text-[13px] font-semibold hover:brightness-95 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:hover:brightness-100';
+export const primary = `${btn} border border-tiger bg-tiger text-white`;
+export const secondary = `${btn} border border-zinc-300 bg-white text-zinc-900`;
+export const danger = `${btn} border border-zinc-300 bg-white text-red-800`;
+export const gold = `${btn} border border-[#e0b800] bg-gold text-zinc-900`;
+
+/** A company's website, opened in a new tab, shown as its bare domain. */
+export function Site({ website, domain, className = 'text-tiger hover:underline' }: { website: string | null; domain: string | null; className?: string }) {
+  if (!website) return null;
+  return (
+    <a href={/^https?:\/\//i.test(website) ? website : `https://${website}`} target="_blank" rel="noreferrer" className={className}>
+      {domain ?? website}
+    </a>
+  );
+}
