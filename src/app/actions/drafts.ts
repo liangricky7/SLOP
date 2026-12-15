@@ -1,6 +1,6 @@
 'use server';
 
-import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { CONFIDENCE, emails, leads } from '@/db/schema';
@@ -9,6 +9,9 @@ import { guard } from '../guard';
 import type { Result } from './companies';
 
 // Every write here is conditional on the state the member saw. Zero rows = someone got there first: say so, never overwrite.
+
+/** A rejection can be undone only by whoever made it, and only this long after. */
+export const UNDO_WINDOW = sql`now() - interval '10 minutes'`;
 
 const done = (message: string): Result => {
   revalidatePath('/', 'layout');
@@ -21,9 +24,19 @@ export async function takeOver(leadId: string, seenOwner: string | null): Promis
   const rows = await db
     .update(leads)
     .set({ ownerEmail: me.email })
-    .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), seenOwner ? eq(leads.ownerEmail, seenOwner) : isNull(leads.ownerEmail)))
+    .where(
+      and(
+        eq(leads.id, leadId),
+        eq(leads.status, 'accepted'),
+        seenOwner ? eq(leads.ownerEmail, seenOwner) : isNull(leads.ownerEmail),
+        // One voice: a copied-but-unmarked draft may already be in the company's inbox.
+        notInArray(leads.id, db.select({ id: emails.leadId }).from(emails).where(and(eq(emails.status, 'approved'), isNotNull(emails.copiedAt)))),
+      ),
+    )
     .returning({ id: leads.id });
   if (!rows.length) {
+    const [copied] = await db.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), eq(emails.status, 'approved'), isNotNull(emails.copiedAt)));
+    if (copied) return { ok: false, message: `${seenOwner ?? 'Someone'} copied a draft and hasn't marked it sent. Ask them to resolve it first.` };
     const [now] = await db.select({ owner: leads.ownerEmail, status: leads.status }).from(leads).where(eq(leads.id, leadId));
     return { ok: false, message: now?.status !== 'accepted' ? 'This lead is no longer accepted.' : `Already taken by ${now.owner ?? 'nobody'}. Refresh to see it.` };
   }
@@ -35,16 +48,20 @@ export async function rejectLead(leadId: string): Promise<Result> {
   const me = await guard();
   const rows = await db
     .update(leads)
-    .set({ status: 'rejected' })
+    .set({ status: 'rejected', rejectedAt: new Date(), rejectedBy: me.email })
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), or(isNull(leads.ownerEmail), eq(leads.ownerEmail, me.email))))
     .returning({ id: leads.id });
   return rows.length ? done('Rejected. It won’t come back after this.') : { ok: false, message: 'Not rejected: someone else owns it or already decided.' };
 }
 
-/** The immediate undo, and the only way back from a rejection. */
+/** The immediate undo, and the only way back from a rejection: yours, within the window. */
 export async function undoReject(leadId: string): Promise<Result> {
-  await guard();
-  const rows = await db.update(leads).set({ status: 'accepted' }).where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'))).returning({ id: leads.id });
+  const me = await guard();
+  const rows = await db
+    .update(leads)
+    .set({ status: 'accepted', rejectedAt: null, rejectedBy: null })
+    .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW)))
+    .returning({ id: leads.id });
   return rows.length ? done('Undone. The lead is back.') : { ok: false, message: 'Can’t undo: the lead changed since.' };
 }
 
@@ -72,7 +89,8 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
 }
 
 // Draft actions: only the owner of the draft's lead may touch it.
-const mine = (email: string) => inArray(emails.leadId, db.select({ id: leads.id }).from(leads).where(eq(leads.ownerEmail, email)));
+const mine = (email: string) =>
+  inArray(emails.leadId, db.select({ id: leads.id }).from(leads).where(and(eq(leads.status, 'accepted'), eq(leads.ownerEmail, email))));
 
 /** Any edit sends an approved draft back to drafted. */
 export async function saveDraft(emailId: string, subject: string, body: string): Promise<Result> {
