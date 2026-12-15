@@ -40,10 +40,10 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 
 ### Stage by stage
 
-- **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily/Brave (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter**, never prompt text, and they run **in discover, before insert**, on what the API record already says (location, Places types, domain) — so an excluded company never costs a preview call. Only a rule that needs Preview's `category` runs after Preview. A match is discarded whatever its score (the list itself is still TBD).
+- **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter**, never prompt text, and they run **in discover, before insert**, on what the API record already says (location, Places types, domain) — so an excluded company never costs a preview call. Only a rule that needs Preview's `category` runs after Preview. A match is discarded whatever its score. The list (decided 2026-12-15) lives in `src/pipeline/exclusions.ts`: **schools, universities and student/FSAE teams** (peers, not sponsors) and **government and nonprofits** (`.edu`, `.gov`, `.mil`, `.org` domains; Places school/government/worship types; names like *University*, *Foundation*, *Association*).
 - **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail`, set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
 - **Curate** (`/curate`, gate 1) — see Frontend. Accepting makes you the lead's owner.
-- **Hunt** — **starts automatically on accept** (the accept action kicks it off in the background; the keystroke never waits). Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
+- **Hunt** — **starts automatically on accept, and on Take over of a lead that hasn't been hunted** (the action kicks it off in the background; the click never waits). Take over is how the imported leads, which skip Curate, get hunted. Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
   0. `previewEmail` if Preview already found one (don't re-fetch)
   1. homepage fetch: `mailto:` links, visible addresses
   2. obvious contact/about/team pages on the same host
@@ -201,7 +201,7 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 
 ## Stack
 
-TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily or Brave · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
+TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
 
 Pinned at scaffold (2026-12): Next.js 16.5.1, React 19.3.1, TypeScript 7.0.2, Tailwind 4.3.5, Drizzle 0.45.4, postgres 4.3.0. `package.json` is the source of truth; pin `@supabase/ssr` exactly when it's added.
 
@@ -243,11 +243,11 @@ Add complexity only when a real need shows up — never in anticipation.
 
 ## Open questions (ask before implementing)
 
-1. **Hard exclusion list** — what must code always discard (geography, size, categories that never sponsor)? The enforcement point is fixed; the list isn't.
+1. ~~**Hard exclusion list**~~ — decided 2026-12-15: schools/student teams and government/nonprofits (see Discover). Add rules as discovery shows what slips through.
 2. **What earns `verified`?** Until answered, nothing writes it.
-3. **Hunting the imported leads** — ~170 `Need to reach out` rows land `accepted` without passing Curate, so auto-hunt-on-accept never fires for them. Hunt on **Take over**? By selection in `/drafts`? In batches?
+3. ~~**Hunting the imported leads**~~ — decided 2026-12-15: hunt on **Take over** (see Hunt).
 4. **Un-reject** — a mis-keyed `R` has no recovery after the undo window. Graveyard review screen?
-5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them.
+5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them. Decided 2026-12-15: **no caps for now** (every call is Haiku 5.5 with thinking off); revisit in v0.4 if spend shows up.
 6. **Relevance collapse** — if preview scores bunch around 0.5, sorting stops meaning anything. Detect it?
 7. **Draft quality** — how do we judge "researched, not mail-merged"? First check: draft 10 real leads and have the PR lead judge them blind.
 8. **Renewals** — a past sponsor or a company contacted last season needs a different email from a cold one. A third template, or a flag on the existing two?
@@ -261,8 +261,8 @@ Add complexity only when a real need shows up — never in anticipation.
 - **Real identity** — replace the dev sign-in when SLOP merges into the TigerRacing system.
 - Roles, activity view, reply tracking beyond `replied`, analytics, contacts table, snooze.
 
-## Current state (2026-12-14)
+## Current state (2026-12-15)
 
-v0.1 in progress. Done: scaffold (`npm run dev` shows the key gate and unlocking works), `src/db/normalize.ts` + `season.ts` with checks (`npm test`), `src/db/schema.ts` and `src/db/index.ts`, pushed to the team's Supabase project (all three tables exist with RLS on and no policies). Next: workbook import, dev sign-in, `/companies` — one PR each. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
+Done: scaffold and key gate; normalize/season with checks; schema on Supabase; all three screens (`/companies`, `/drafts`, `/curate`) on real tables; hunt (`src/pipeline/hunt.ts`, rungs 0–3, starts on accept and on Take over) and draft (`src/pipeline/draft.ts`, slot templates) wired into `/drafts`. **`context/team.md` and `context/templates/` are starter drafts** written from this spec only — replace them from the sponsorship packet and the team's templates before the first real draft. Shelved: workbook import (branch `v0.1-import`, waiting for the OneDrive file to download). Stand-in: `src/lib/auth.ts` treats the first `ALLOWED_EMAILS` entry as the member until Google sign-in lands. AI stages are tested with the model stubbed; the first live call happens when a member unlocks with a real key.
 
 Build order lives in [`ROADMAP.md`](ROADMAP.md): five usable versions — v0.1 the record (foundation, import, `/companies`), v0.2 work the backlog (`team.md`, render, hunt, draft, `/drafts`), v0.3 find new sponsors (search, discover, preview, `/curate`), v0.4 team-ready hardening, v1.0 merge into the TigerRacing system. Import still runs before any discovery, or discovery burns Places calls re-finding the 336 known companies.
