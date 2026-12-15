@@ -163,9 +163,9 @@ export async function findContact(leadId: string): Promise<Result> {
   const me = await guard();
   const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
   if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
-  const message = await hunt(leadId);
+  const r = await hunt(leadId);
   revalidatePath('/', 'layout');
-  return { ok: !/^(Not|Stopped|Discarded)/.test(message), message };
+  return r;
 }
 
 /** Draft this lead (one model call for the template choice and hook). The draft stage enforces every refusal. */

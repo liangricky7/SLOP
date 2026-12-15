@@ -19,10 +19,13 @@ const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2_000_000;
 const lastHit = new Map<string, number>();
 
+const bare = (u: string) => new URL(u).hostname.replace(/^www\./, '');
+
+/** Reserve this host's next slot before sleeping, so concurrent fetches queue a second apart. */
 async function politeWait(host: string) {
-  const wait = (lastHit.get(host) ?? 0) + MIN_GAP_MS - Date.now();
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastHit.set(host, Date.now());
+  const at = Math.max(Date.now(), (lastHit.get(host) ?? 0) + MIN_GAP_MS);
+  lastHit.set(host, at);
+  await new Promise((r) => setTimeout(r, at - Date.now()));
 }
 
 /** The cheap adapter: plain fetch + Cheerio. The only one that ever runs automatically. */
@@ -40,6 +43,8 @@ export const cheap: Renderer = {
       const res = await fetch(url, { headers: { 'user-agent': USER_AGENT, accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) });
       // 429/403/503 and friends: back off by giving up on this page. No retries, no workarounds.
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null;
+      // Redirected off the company's site (parked or resold domain): not a page they control.
+      if (res.url && bare(res.url) !== bare(url.href)) return null;
       const html = await res.text();
       if (html.length > MAX_BYTES) return null;
       return parse(res.url || url.href, html);
@@ -53,9 +58,19 @@ export const cheap: Renderer = {
 export function parse(url: string, html: string): Page {
   const $ = cheerio.load(html);
   const mailtos = $('a[href^="mailto:"]')
-    .map((_, a) => decodeURIComponent(($(a).attr('href') ?? '').slice(7).split('?')[0]))
+    .map((_, a) => {
+      const raw = ($(a).attr('href') ?? '').slice(7).split('?')[0];
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw; // a malformed escape must not cost us the whole page
+      }
+    })
     .get();
   $('script, style, noscript, svg, template').remove();
+  // .text() glues neighbouring elements together ("info@acme.com<br>Baton" -> "info@acme.combaton"): space them first.
+  $('br').replaceWith(' ');
+  $('p, div, li, td, th, tr, h1, h2, h3, h4, h5, h6, a, span, section, article, header, footer, address, dt, dd').append(' ');
   const links = $('a[href]')
     .map((_, a) => {
       try {
@@ -79,4 +94,18 @@ export function findEmails(text: string): string[] {
   const plain = text.replace(/\s*[[(]\s*at\s*[\])]\s*/gi, '@').replace(/\s*[[(]\s*dot\s*[\])]\s*/gi, '.');
   const found = (plain.match(EMAIL) ?? []).map((e) => e.toLowerCase().replace(/\.$/, ''));
   return [...new Set(found)].filter((e) => !JUNK.test(e));
+}
+
+// Inboxes nobody reads for sponsorship asks.
+const USELESS = /^(privacy|legal|abuse|webmaster|postmaster|dmca|unsubscribe|security|careers|jobs|hr|recruiting|billing|accounts?payable|ap)@/;
+const RANK = [/sponsor/, /partner/, /marketing|community|outreach|events|pr@|media/, /^(info|contact|hello|hi|inquiries|general)@/, /./];
+
+/** The address most likely to reach someone who handles sponsorship, or null. Shared by Preview and Hunt. */
+export function pickEmail(emails: string[]): string | null {
+  const usable = emails.filter((e) => !USELESS.test(e));
+  for (const re of RANK) {
+    const hit = usable.find((e) => re.test(e));
+    if (hit) return hit;
+  }
+  return null;
 }

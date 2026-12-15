@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
-
-process.env.DATABASE_URL ??= 'postgres://unused@127.0.0.1:1/unused'; // draft.ts imports db; these checks never query
-const { checkedHook, compose, fill, parseTemplate } = await import('./draft');
+import { supported } from '../lib/anthropic';
+import { compose, fill, parseTemplate } from './draft';
 
 const T = parseTemplate(
   't',
@@ -38,12 +37,17 @@ test('compose picks the version by knowsFsae and fills every slot', () => {
   assert.ok(!fresh.body.includes('note'));
 });
 
-test('a hook survives only when its quote is really in the retrieved text', () => {
-  const page = 'Acme  has machined   titanium parts for NASA since 1987. Call us.';
-  assert.equal(checkedHook({ hook: 'You have machined titanium for NASA.', evidence: 'machined titanium parts for NASA' }, page), 'You have machined titanium for NASA.');
-  assert.equal(checkedHook({ hook: 'You won an award.', evidence: 'won the 2025 award' }, page), null);
-  assert.equal(checkedHook({ hook: 'You exist.', evidence: 'Acme' }, page), null, 'too short to prove anything');
-  assert.equal(checkedHook({ hook: null, evidence: null }, page), null);
+test('a hook survives only when its quote and every name and number in it are on the page', () => {
+  const page = 'Acme  has machined   titanium parts for NASA since 1987. Contact us today for a quote.';
+  assert.ok(supported('Since 1987 you have machined titanium for NASA.', 'machined titanium parts for NASA', page, 'Acme'));
+  assert.ok(!supported('You won an award.', 'won the 2025 award', page), 'quote not on the page');
+  assert.ok(!supported('You exist.', 'Acme', page), 'quote too short to prove anything');
+  assert.ok(!supported('Since 1985 you have supplied NASA and Tesla.', 'Contact us today for a quote', page), 'a real quote cannot carry invented specifics');
+  assert.ok(!supported(null, null, page));
+});
+
+test('honorifics are skipped in the greeting', () => {
+  assert.match(compose(T, { companyName: 'Acme', contactName: 'Dr. Jane Smith', knowsFsae: true }, null, 'Pat').body, /^Hi Jane,/);
 });
 
 test('a leftover slot is refused, never emailed', () => {

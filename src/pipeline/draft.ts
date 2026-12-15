@@ -4,8 +4,8 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads, sponsorships } from '@/db/schema';
 import { currentSeason } from '@/db/season';
-import { ask, readContext, type Ask } from '@/lib/anthropic';
-import { cheap, type Renderer } from '@/lib/render';
+import { ask, nullable, readContext, supported } from '@/lib/anthropic';
+import { cheap } from '@/lib/render';
 
 type Version = 'knows-fsae' | 'new-to-fsae';
 export type Template = { id: string; pitch: string; when: string; genericHook: string; versions: Record<Version, { subject: string; body: string }> };
@@ -43,8 +43,6 @@ export function fill(text: string, slots: Record<string, string>): string {
   return out;
 }
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-
 /** The email, assembled by code. The model only chose the template and (maybe) wrote the hook. */
 export function compose(
   t: Template,
@@ -53,30 +51,27 @@ export function compose(
   sender: string,
 ): { subject: string; body: string } {
   const v = t.versions[lead.knowsFsae ? 'knows-fsae' : 'new-to-fsae'];
-  const first = lead.contactName?.trim().split(/\s+/)[0];
+  const first = lead.contactName
+    ?.trim()
+    .split(/\s+/)
+    .find((w) => !/^(dr|mr|mrs|ms|mx|miss|prof|sir)\.?$/i.test(w));
   const slots = { company: lead.companyName, sender, greeting: first ? `Hi ${first},` : `Hello ${lead.companyName} team,` };
   return { subject: fill(v.subject, slots), body: fill(v.body, { ...slots, hook: hook ?? fill(t.genericHook, slots) }) };
-}
-
-/** Provenance check: keep the hook only when its supporting quote is really in the retrieved text. */
-export function checkedHook(answer: { hook: string | null; evidence: string | null }, retrieved: string): string | null {
-  const quote = answer.evidence && squash(answer.evidence);
-  return answer.hook && quote && quote.length >= 12 && squash(retrieved).includes(quote) ? answer.hook.trim() : null;
 }
 
 const TASK = (ts: Template[]) => `You help LSU TigerRacing write a sponsorship email to one company. Code writes the email from a template; you only make two choices.
 1. "template": which pitch fits this company best. Options:
 ${ts.map((t) => `- "${t.id}": ${t.pitch}. Use when: ${t.when}`).join('\n')}
-2. "hook": one or two sentences to open the email, about this specific company, written to them ("you", "your"). Use ONLY facts stated in the company's page text or the team's notes below; never add facts. Do not describe TigerRacing, ask for anything or sign off — the template does that.
-   "evidence": copy, word for word, the shortest passage from the page text or notes that the hook relies on.
+2. "hook": one or two sentences to open the email, about this specific company, written to them ("you", "your"). Use ONLY facts stated in the company's website text; never add facts, and never repeat the team's notes (they are private). Do not describe TigerRacing, ask for anything or sign off — the template does that.
+   "evidence": copy, word for word, the shortest passage from the website text that the hook relies on.
    If the text has no specific, usable fact about the company, set both hook and evidence to null.`;
 
 const ANSWER = (ids: string[]) => ({
   type: 'object',
   properties: {
     template: { type: 'string', enum: ids },
-    hook: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-    evidence: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    hook: nullable,
+    evidence: nullable,
   },
   required: ['template', 'hook', 'evidence'],
   additionalProperties: false,
@@ -90,11 +85,7 @@ export type DraftResult = { ok: boolean; message: string };
  * this season, contacted in an earlier season (renewals aren't designed yet), or
  * already holding an open draft. Writes emails.subject/body once.
  */
-export async function draft(
-  leadId: string,
-  me: { email: string; name: string },
-  deps: { render: Renderer; ask: Ask } = { render: cheap, ask },
-): Promise<DraftResult> {
+export async function draft(leadId: string, me: { email: string; name: string }): Promise<DraftResult> {
   const season = currentSeason();
   const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
   if (!lead || lead.status !== 'accepted') return { ok: false, message: 'Not drafted: the lead isn’t accepted.' };
@@ -110,21 +101,22 @@ export async function draft(
   if (past.some((e) => e.status === 'sent' || e.status === 'replied')) return { ok: false, message: 'Not drafted: contacted in an earlier season, and renewal emails aren’t designed yet (open question 8). Write this one by hand.' };
 
   const templates = await loadTemplates();
-  const page = lead.website ? await deps.render.render(lead.website) : null;
-  const retrieved = [page?.text.slice(0, 8000), lead.notes].filter(Boolean).join('\n\n');
+  const page = lead.website ? await cheap.render(lead.website) : null;
+  const siteText = page?.text.slice(0, 8000) ?? '';
   const input = [
     `Company: ${lead.companyName}`,
     lead.category && `Category: ${lead.category}`,
     lead.locality && `Local or national (team's note): ${lead.locality}`,
     lead.sponsorAsk && `What the team wants to ask them for: ${lead.sponsorAsk}`,
-    lead.notes && `Team's notes about them:\n${lead.notes}`,
+    lead.notes && `Team's private notes (context only, never quote or repeat them):\n${lead.notes}`,
     page ? `Their website text (${page.url}):\n${page.text.slice(0, 8000)}` : 'Their website could not be read.',
   ]
     .filter(Boolean)
     .join('\n\n');
-  const a = await deps.ask<{ template: string; hook: string | null; evidence: string | null }>({ task: TASK(templates), input, schema: ANSWER(templates.map((t) => t.id)) });
+  const a = await ask<{ template: string; hook: string | null; evidence: string | null }>({ task: TASK(templates), input, schema: ANSWER(templates.map((t) => t.id)) });
   const t = templates.find((x) => x.id === a.template) ?? templates[0];
-  const hook = checkedHook(a, retrieved);
+  // Provenance: the hook must quote their own site, and every name or number in it must be there too.
+  const hook = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
   const { subject, body } = compose(t, lead, hook, me.name);
 
   // Insert only while the lead is still this member's and accepted, and nothing else opened a draft meanwhile.
