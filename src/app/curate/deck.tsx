@@ -95,7 +95,9 @@ export function Deck({ initial }: { initial: Lead[] }) {
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest('input, textarea, select')) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest('input, textarea, select')) return;
+    // Holding J/K (or the arrows) scrolls fast; every other key acts once per press, so a held A is one decision.
+    if (e.repeat && !['j', 'k', 'arrowdown', 'arrowup'].includes(e.key.toLowerCase())) return;
     const act: Record<string, () => void> = {
       a: () => commit('accept'),
       f: () => commit('fsae'),
@@ -123,7 +125,11 @@ export function Deck({ initial }: { initial: Lead[] }) {
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, []);
-  const move = (d: number) => setCur((c) => Math.max(0, Math.min(queue.length - 1, c + d)));
+  const move = (d: number) => {
+    // Up past the first company: scroll the column to its top, so the search box is back in view.
+    if (d < 0 && cur === 0) document.querySelector('[aria-label="Companies to decide"]')?.scrollTo({ top: 0 });
+    setCur((c) => Math.max(0, Math.min(queue.length - 1, c + d)));
+  };
   // Keep the selected row in view; if focus was lost (its element unmounted), park it on Accept, never Reject.
   useEffect(() => {
     document.querySelector<HTMLElement>('[data-row][aria-current=true]')?.scrollIntoView({ block: 'nearest' });
