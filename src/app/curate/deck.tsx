@@ -138,8 +138,9 @@ export function Deck({ initial }: { initial: Lead[] }) {
         <div className="flex flex-col items-start gap-2.5 rounded-lg border border-zinc-200 bg-white px-8 py-10">
           <h2 className="text-base font-semibold">Queue clear</h2>
           <p className="text-zinc-700">Nothing waiting for a decision. To find more companies, run discover and then preview in a terminal:</p>
-          <code className="rounded-md bg-zinc-100 px-2.5 py-2 font-mono text-[13px]">npx tsx --env-file=.env.local src/pipeline/discover.ts</code>
-          <p className="text-xs text-zinc-600">Discover and preview aren’t built yet.</p>
+          <code className="rounded-md bg-zinc-100 px-2.5 py-2 font-mono text-[13px]">npm run discover -- --count 20</code>
+          <code className="rounded-md bg-zinc-100 px-2.5 py-2 font-mono text-[13px]">npm run preview</code>
+          <p className="text-xs text-zinc-600">Each asks for the Anthropic key in the terminal. Discover needs GOOGLE_PLACES_API_KEY and TAVILY_API_KEY in .env.local.</p>
         </div>
       ) : list ? (
         <div role="list" aria-label="Leads to review" className="overflow-hidden rounded-lg border border-zinc-200 bg-white">

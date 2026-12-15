@@ -22,6 +22,7 @@ export type Provenance = {
   bucket: string | null;
   retrievedAt: string;
   ref: string;
+  record?: string; // the API's own title + excerpt, so Preview can score and quote it when the site can't be read
 };
 
 export const leads = pgTable(

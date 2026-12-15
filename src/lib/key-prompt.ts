@@ -40,11 +40,18 @@ export async function promptForKey(): Promise<string> {
   return key;
 }
 
-/**
- * Call at the top of every pipeline script, before anything touches the API.
- *
- *   await boot();
- */
+/** Ask for the key before anything touches the API. Batch scripts get it via run(). */
 export async function boot(): Promise<void> {
   setKey(await promptForKey());
+}
+
+/** Run a batch stage as a script: key first, then the stage; exit 1 with just the message on failure. */
+export function run(main: () => Promise<unknown>): void {
+  boot()
+    .then(main)
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.error(e instanceof Error ? e.message : e);
+      process.exit(1);
+    });
 }
