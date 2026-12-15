@@ -4,7 +4,8 @@ import { connection } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
-import { currentMember } from '@/lib/auth';
+import { currentMember, signInReady } from '@/lib/auth';
+import { signIn, signOut } from './actions/auth';
 import { hasKey } from '@/lib/keys';
 import { lock } from './actions/key';
 import { KeyGate } from './key-gate';
@@ -39,10 +40,17 @@ async function Shell({ children }: { children: React.ReactNode }) {
     return (
       <main className="mx-auto mt-24 max-w-md rounded-lg border border-zinc-200 bg-white p-6">
         <h1 className="text-base font-semibold">Who are you?</h1>
-        <p className="mt-2 text-zinc-700">
-          Sign-in isn&apos;t built yet. Put your email in <code>ALLOWED_EMAILS</code> in <code>.env.local</code>; the first
-          address is treated as you, so decisions and ownership have a name on them.
-        </p>
+        {signInReady ? (
+          <form action={signIn} className="mt-3 flex flex-col gap-3">
+            <p className="text-zinc-700">Sign in so decisions and ownership have your name on them. Only team members listed in ALLOWED_EMAILS get in.</p>
+            <button className="self-start rounded-md bg-tiger px-3 py-1.5 font-semibold text-white hover:bg-tiger/90">Sign in with Google</button>
+          </form>
+        ) : (
+          <p className="mt-2 text-zinc-700">
+            Google sign-in needs <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in{' '}
+            <code>.env.local</code>. Until then, put your email in <code>ALLOWED_EMAILS</code>; the first address is treated as you.
+          </p>
+        )}
       </main>
     );
   }
@@ -64,8 +72,14 @@ async function Shell({ children }: { children: React.ReactNode }) {
         <NavLink href="/companies" label="Companies" />
         <div className="mt-auto flex flex-col gap-2 border-t border-zinc-200 px-2.5 pt-3 text-xs leading-relaxed text-zinc-600">
           <p>
-            You are <strong className="text-zinc-800">{me.email}</strong> (dev stand-in, not real sign-in).
+            You are <strong className="text-zinc-800">{me.email}</strong>
+            {signInReady ? '.' : ' (dev stand-in, not real sign-in).'}
           </p>
+          {signInReady && (
+            <form action={signOut}>
+              <button className="font-semibold text-tiger hover:underline">Sign out</button>
+            </form>
+          )}
           <p>SLOP never sends email. You paste into Gmail and mark it sent here.</p>
           <form action={lock}>
             <button className="font-semibold text-tiger hover:underline">Lock (forget the API key)</button>
