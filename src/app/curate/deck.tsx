@@ -124,100 +124,56 @@ export function Deck({ initial }: { initial: Lead[] }) {
     return () => window.removeEventListener('keydown', h);
   }, []);
   const move = (d: number) => setCur((c) => Math.max(0, Math.min(queue.length - 1, c + d)));
-  // Keep the selected row in view, and hand focus to it when its predecessor (and the focused button) unmounts.
+  // Keep the selected row in view; if focus was lost (its element unmounted), park it on Accept, never Reject.
   useEffect(() => {
-    const row = document.querySelector<HTMLElement>('[role=listitem][aria-current=true]');
-    row?.scrollIntoView({ block: 'nearest' });
-    if (document.activeElement === document.body) row?.querySelector<HTMLElement>('[data-default]')?.focus({ preventScroll: true }); // Accept, never Reject
+    document.querySelector<HTMLElement>('[data-row][aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-default]')?.focus({ preventScroll: true });
   }, [queue, cur]);
 
   const undoable = done.filter((d) => Date.now() - d.at < UNDO_MS);
 
+  const l = queue[cur];
   return (
-    <main className="flex flex-col gap-5 px-8 py-7">
-      <header className="flex max-w-[72ch] flex-col gap-1.5">
-        <h1 className="text-2xl font-bold">Search</h1>
-        <p className="text-muted">
-          Search for new companies, then decide on each. SLOP scored them how well each fits as a sponsor, best first. <strong className="font-semibold text-ink">Accept</strong> the ones worth
-          emailing: they become your leads in Accepted leads. <strong className="font-semibold text-ink">Reject</strong> the rest; rejected companies never come back.
-          Pick <strong className="font-semibold text-ink">Accept, knows FSAE</strong> when the company already backs Formula SAE teams, so the email skips explaining it.
-        </p>
-      </header>
-
-      <div className="max-w-[72ch]">
-        <SearchButton />
-      </div>
-
-      {queue.length > 0 && (
-        <div role="note" aria-label="Keyboard shortcuts" className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted">
-          {[[['J', 'K'], 'move down / up'], [['A'], 'Accept'], [['F'], 'Accept, knows FSAE'], [['R'], 'Reject'], [['O'], 'Open website'], [['U'], 'Undo last']].map(([ks, l]) => (
-            <span key={l as string} className="inline-flex items-center gap-1.5">
-              {(ks as string[]).map((k) => (
-                <kbd key={k} className={kbd}>
-                  {k}
-                </kbd>
-              ))}
-              {l}
-            </span>
-          ))}
+    <div className="flex min-h-screen">
+      <section aria-label="Companies to decide" className="sticky top-0 flex h-screen w-80 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-white px-3 py-6">
+        <div className="flex flex-col gap-3 px-2">
+          <h1 className="text-2xl font-bold">Search</h1>
+          <p className="-mt-2 text-[14px] text-muted">New companies SLOP found, best fit first. Decide on each one.</p>
+          <SearchButton />
         </div>
-      )}
-
-      <div className="flex flex-wrap items-start gap-6">
-        {queue.length === 0 ? (
-          <div className="flex max-w-[72ch] flex-1 flex-col items-start gap-2.5 rounded-lg border border-line bg-white px-7 py-8">
-            <h2 className="text-lg font-semibold">Nothing left to decide</h2>
-            <p className="text-muted">
-              Press <strong className="font-semibold text-ink">Search for companies</strong> above to find more. Your accepted companies are waiting in{' '}
-              <Link href="/drafts" className="font-semibold text-tiger hover:underline">
-                Accepted leads
-              </Link>
-              .
-            </p>
-          </div>
-        ) : (
-          <div role="list" aria-label={`${queue.length} companies to review`} className="min-w-[min(100%,40rem)] flex-[3] overflow-hidden rounded-lg border border-line bg-white">
-            <p className="border-b border-line bg-paper px-4 py-2 text-[13px] font-semibold text-muted">{queue.length} to review</p>
-            {queue.map((l, i) => {
-              const on = i === cur;
-              return (
-                <div
-                  key={l.id}
-                  role="listitem"
-                  aria-current={on ? 'true' : undefined}
-                  onClick={() => setCur(i)}
-                  className={`grid cursor-default grid-cols-[1fr_auto] gap-x-6 gap-y-1.5 border-b border-line px-4 py-3.5 last:border-b-0 ${on ? 'bg-tiger-tint shadow-[inset_3px_0_0_var(--color-tiger)]' : 'hover:bg-paper'}`}
-                >
-                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <span className="text-[17px] font-semibold">{l.name}</span>
-                    {l.category && <span className="rounded bg-paper px-1.5 py-0.5 text-[13px] text-muted">{l.category}</span>}
-                    <Site website={l.website} domain={l.domain} className="text-[13px]" />
-                  </div>
-                  <Score l={l} />
-                  <p className="max-w-[72ch] text-ink/85">{l.why}</p>
-                  <span className="row-span-2 flex items-end justify-end gap-2 self-end">
-                    <button {...once(() => commit('reject', i))} className={`${danger} h-8 px-2.5`} title="Reject (R). Permanent after 10 minutes.">
-                      Reject
-                    </button>
-                    <button {...once(() => commit('fsae', i))} className={`${secondary} h-8 px-2.5`} title="Accept (F). They already know Formula SAE; the email skips explaining it.">
-                      Accept, knows FSAE
-                    </button>
-                    <button data-default {...once(() => commit('accept', i))} className={`${primary} h-8 px-2.5`} title="Accept (A).">
-                      Accept
-                    </button>
-                  </span>
-                  <span className="text-[13px] text-muted">Found via {l.source}</span>
-                </div>
-              );
-            })}
+        {queue.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <h2 className="mx-2 mb-1 flex justify-between text-[13px] font-semibold">
+              To decide
+              <span className="text-muted">{queue.length}</span>
+            </h2>
+            <ul aria-label={`${queue.length} companies to decide`} className="flex flex-col gap-0.5">
+              {queue.map((x, i) => (
+                <li key={x.id} aria-current={i === cur ? 'true' : undefined} data-row>
+                  <button
+                    type="button"
+                    onClick={() => setCur(i)}
+                    className={`flex w-full flex-col rounded-md px-2.5 py-2 text-left ${i === cur ? 'bg-tiger-tint shadow-[inset_3px_0_0_var(--color-tiger)]' : 'hover:bg-paper'}`}
+                  >
+                    <span className="font-semibold">{x.name}</span>
+                    <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-muted">
+                      <span className="truncate">{x.category ?? 'Uncategorized'}</span>
+                      <span className={x.basis === 'metadata' ? '' : 'font-semibold text-ink'}>
+                        {x.relevance.toFixed(2)}
+                        {x.basis === 'metadata' && ' (site not read)'}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
-
         {undoable.length > 0 && (
-          <aside aria-label="Decided so far" className="sticky top-4 flex min-w-60 flex-1 flex-col gap-1 rounded-lg border border-line bg-white p-3">
-            <h2 className="px-1 pb-1 text-[13px] font-semibold text-muted">Decided so far · undo within 10 minutes</h2>
+          <div aria-label="Decided just now" role="group" className="flex flex-col gap-0.5">
+            <h2 className="mx-2 mb-1 text-[13px] font-semibold text-muted">Decided just now · undo within 10 minutes</h2>
             {undoable.map((d) => (
-              <div key={d.lead.id} className="flex items-center justify-between gap-3 rounded-md px-1 py-1">
+              <div key={d.lead.id} className="flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5">
                 <span className="min-w-0">
                   <span className="block font-semibold">{d.lead.name}</span>
                   <span className={`text-[13px] ${d.kind === 'reject' ? 'text-red-800' : 'text-tiger'}`}>{VERB[d.kind]}</span>
@@ -227,15 +183,82 @@ export function Deck({ initial }: { initial: Lead[] }) {
                 </button>
               </div>
             ))}
-          </aside>
+          </div>
         )}
-      </div>
+      </section>
 
-      {/* Always in the page, so screen readers announce the first message too. */}
-      <div role="status" className={toast ? 'sticky bottom-4 self-center rounded-lg bg-ink px-4 py-2.5 text-[14px] text-white shadow-lg' : 'sr-only'}>
-        {toast}
-      </div>
-    </main>
+      <main className="flex min-w-0 max-w-5xl flex-1 flex-col gap-5 px-8 py-7">
+        {l ? (
+          <>
+            <div role="note" aria-label="Keyboard shortcuts" className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted">
+              {[[['J', 'K'], 'move down / up'], [['A'], 'Accept'], [['F'], 'Accept, knows FSAE'], [['R'], 'Reject'], [['O'], 'Open website'], [['U'], 'Undo last']].map(([ks, t]) => (
+                <span key={t as string} className="inline-flex items-center gap-1.5">
+                  {(ks as string[]).map((k) => (
+                    <kbd key={k} className={kbd}>
+                      {k}
+                    </kbd>
+                  ))}
+                  {t}
+                </span>
+              ))}
+            </div>
+
+            <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h2 className="text-2xl font-bold">{l.name}</h2>
+                <p className="flex flex-wrap items-baseline gap-x-3 text-[14px] text-muted">
+                  <Site website={l.website} domain={l.domain} />
+                  {l.category && <span>{l.category}</span>}
+                  <span>Found via {l.source}</span>
+                </p>
+              </div>
+              <Score l={l} />
+            </header>
+
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#ecd36a] bg-gold-tint px-4 py-3.5">
+              <span className="min-w-64 max-w-[72ch] flex-1">
+                <strong className="font-semibold">Accept</strong> if they’re worth emailing: they become your lead in Accepted leads. Pick{' '}
+                <strong className="font-semibold">Accept, knows FSAE</strong> when they already back Formula SAE teams. <strong className="font-semibold">Reject</strong> is permanent
+                after 10 minutes.
+              </span>
+              <span className="flex gap-2">
+                <button {...once(() => commit('reject'))} className={danger} title="Reject (R). Permanent after 10 minutes.">
+                  Reject
+                </button>
+                <button {...once(() => commit('fsae'))} className={secondary} title="Accept (F). They already know Formula SAE; the email skips explaining it.">
+                  Accept, knows FSAE
+                </button>
+                <button data-default {...once(() => commit('accept'))} className={primary} title="Accept (A).">
+                  Accept
+                </button>
+              </span>
+            </div>
+
+            <section aria-label="Why it fits" className="flex flex-col gap-2 rounded-lg border border-line bg-white p-4">
+              <h3 className="font-semibold">Why it might sponsor us</h3>
+              <p className="max-w-[72ch]">{l.why ?? 'No reason recorded.'}</p>
+              {l.basis === 'metadata' && <p className="text-[13px] text-muted">Their website couldn’t be read, so this comes from the search listing only.</p>}
+            </section>
+          </>
+        ) : (
+          <div className="flex max-w-[72ch] flex-col items-start gap-2.5 rounded-lg border border-line bg-white px-7 py-8">
+            <h2 className="text-lg font-semibold">Nothing left to decide</h2>
+            <p className="text-muted">
+              Press <strong className="font-semibold text-ink">Search for companies</strong> on the left to find more. Your accepted companies are waiting in{' '}
+              <Link href="/drafts" className="font-semibold text-tiger hover:underline">
+                Accepted leads
+              </Link>
+              .
+            </p>
+          </div>
+        )}
+
+        {/* Always in the page, so screen readers announce the first message too. */}
+        <div role="status" className={toast ? 'sticky bottom-4 mt-auto self-center rounded-lg bg-ink px-4 py-2.5 text-[14px] text-white shadow-lg' : 'sr-only'}>
+          {toast}
+        </div>
+      </main>
+    </div>
   );
 }
 

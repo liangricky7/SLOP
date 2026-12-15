@@ -37,27 +37,26 @@ export function SearchButton() {
 
   return (
     <form
-      className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4"
+      className="flex flex-col gap-2.5 rounded-lg border border-line bg-paper p-3"
       onSubmit={(e) => {
         e.preventDefault();
         go();
       }}
     >
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex items-end gap-2">
         <label className="flex flex-col gap-1 text-[13px] font-semibold">
-          How many companies
-          <input type="number" min={1} max={100} required value={count} onChange={(e) => setCount(e.target.valueAsNumber)} disabled={!!run} className={`${field} w-24`} />
+          How many
+          <input type="number" min={1} max={100} required value={count} onChange={(e) => setCount(e.target.valueAsNumber)} disabled={!!run} className={`${field} w-16`} />
         </label>
-        <button type="submit" disabled={!!run} aria-busy={!!run} className={gold}>
+        <button type="submit" disabled={!!run} aria-busy={!!run} className={`${gold} flex-1`}>
           {run ? 'Searching…' : 'Search for companies'}
         </button>
-        {run && <Elapsed since={run.since} />}
       </div>
       {run ? (
-        <Progress step={run.step} line={run.line} />
+        <Progress step={run.step} line={run.line} since={run.since} />
       ) : (
         <p role="status" className={`text-[13px] ${msg && !msg.ok ? 'text-red-800' : 'text-muted'}`}>
-          {msg?.text ?? 'Searches Google Maps and the web using "Who we look for" in team.md. Companies already in SLOP are skipped. Takes a minute or two.'}
+          {msg?.text ?? 'Searches Google Maps and the web for companies like the ones in team.md, skipping any SLOP already has. Takes a minute or two.'}
         </p>
       )}
     </form>
@@ -72,39 +71,30 @@ function Elapsed({ since }: { since: number }) {
   }, []);
   const s = Math.floor((now - since) / 1000);
   return (
-    <span className="pb-2 text-[13px] text-muted" aria-label={`${s} seconds elapsed`}>
+    <span className="text-[13px] text-muted" aria-label={`${s} seconds elapsed`}>
       {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} elapsed
     </span>
   );
 }
 
-function Progress({ step, line }: { step: SearchStep; line: string }) {
+function Progress({ step, line, since }: { step: SearchStep; line: string; since: number }) {
   const at = STEPS.findIndex(([k]) => k === step);
   return (
-    <div className="flex flex-col gap-3">
-      <ol className="flex flex-wrap gap-x-5 gap-y-1 text-[13px]" aria-label="Search progress">
+    <div className="flex flex-col gap-2">
+      <div aria-hidden className="indeterminate" />
+      <ol className="flex flex-col gap-0.5 text-[13px]" aria-label="Search progress">
         {STEPS.map(([k, label], i) => (
-          <li key={k} aria-current={i === at ? 'step' : undefined} className={i === at ? 'font-semibold text-tiger' : i < at ? 'text-ink' : 'text-muted'}>
-            {i < at ? '✓ ' : i === at ? '● ' : ''}
+          <li key={k} aria-current={i === at ? 'step' : undefined} className={`flex items-center gap-2 ${i === at ? 'font-semibold text-tiger' : i < at ? 'text-ink' : 'text-muted'}`}>
+            <span aria-hidden className={`size-1.5 rounded-full ${i === at ? 'animate-pulse bg-tiger' : i < at ? 'bg-tiger' : 'bg-line'}`} />
             {label}
+            {i < at && <span className="sr-only">, done</span>}
           </li>
         ))}
       </ol>
-      <p role="status" className="truncate text-[13px] text-muted">
+      <p role="status" className="line-clamp-2 text-[13px] text-muted">
         {line || 'Starting…'}
       </p>
-      <div aria-hidden className="flex flex-col divide-y divide-line overflow-hidden rounded-md border border-line">
-        {[0.7, 0.5, 0.6].map((w, i) => (
-          <div key={i} className="flex items-center gap-4 px-4 py-3">
-            <div className="flex flex-1 flex-col gap-2">
-              <div className="shimmer h-3.5 rounded" style={{ width: `${w * 100}%` }} />
-              <div className="shimmer h-3 w-1/4 rounded" />
-              <div className="shimmer h-3 w-11/12 rounded" />
-            </div>
-            <div className="shimmer h-7 w-20 rounded-md" />
-          </div>
-        ))}
-      </div>
+      <Elapsed since={since} />
     </div>
   );
 }

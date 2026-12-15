@@ -31,13 +31,27 @@ body {
   }
 }
 
-/* Skeleton rows while a search runs: a light band sweeps across. Reduced motion leaves them still. */
-.shimmer {
-  background: var(--color-line) linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent) no-repeat;
-  background-size: 50% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
+/* Search in progress: a segment slides along a thin track. Reduced motion shows a still, full bar instead. */
+.indeterminate {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-line);
 }
-@keyframes shimmer {
-  from { background-position: -100% 0; }
-  to { background-position: 200% 0; }
+.indeterminate::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--color-tiger);
+  animation: slide 1.2s ease-in-out infinite;
+}
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate::after { width: 100%; opacity: 0.35; animation: none; }
 }
