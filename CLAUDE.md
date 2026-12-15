@@ -264,8 +264,4 @@ Add complexity only when a real need shows up — never in anticipation.
 
 Only the API key gate exists (`src/lib/{keys,key-prompt,anthropic}.ts`, `src/app/{layout,key-gate}.tsx`, `src/app/actions/key.ts`), untested — **no `package.json`, Tailwind config, or `globals.css` yet**, so it doesn't run. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
 
-Build order:
-1. Scaffold Next.js + Tailwind + shadcn; Supabase project; Drizzle schema (RLS on), `src/db/index.ts`, normalize and season functions; `src/lib/auth.ts` dev sign-in. Makes the gate runnable.
-2. `import-sheet.ts` — before any discovery, or discovery burns Places calls re-finding the 336 known companies. Seeds 2026-27 history and sponsorships.
-3. `context/team.md`.
-4. `search.ts` + `render.ts` ports → `discover` → `preview` → `/curate` → `hunt` → `draft` → `/drafts` → `/companies`.
+Build order lives in [`ROADMAP.md`](ROADMAP.md): five usable versions — v0.1 the record (foundation, import, `/companies`), v0.2 work the backlog (`team.md`, render, hunt, draft, `/drafts`), v0.3 find new sponsors (search, discover, preview, `/curate`), v0.4 team-ready hardening, v1.0 merge into the TigerRacing system. Import still runs before any discovery, or discovery burns Places calls re-finding the 336 known companies.
