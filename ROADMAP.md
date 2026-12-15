@@ -7,8 +7,8 @@ Five versions. **Each one is usable on its own**: when it's done, the team can d
 | Version | Name | What the team can do when it ships | AI cost |
 |---|---|---|---|
 | **v0.1** | The record | See every company in the workbook, by season, filter by contact and sponsor status, and record sponsor decisions together | $0 |
-| **v0.2** | Work the backlog | Take the ~170 pre-vetted `Need to reach out` companies, find a contact, draft, approve and send | ~$10 |
-| **v0.3** | Find new sponsors | Discover and score new companies, swipe through them, and push accepted ones into the same draft flow | ~$5 per 100 leads |
+| **v0.2** | Work the backlog | Take the ~170 pre-vetted `Need to reach out` companies, find a contact, draft, approve and send | under $1 |
+| **v0.3** | Find new sponsors | Discover and score new companies, swipe through them, and push accepted ones into the same draft flow | under $1 per 100 leads |
 | **v0.4** | Team-ready | Run campaigns with several members without overspending, losing mis-rejected companies, or sending renewals as cold emails | small |
 | **v1.0** | Merge-ready | Hand SLOP to the TigerRacing system: its identity, its hosting, its key handling | — |
 
@@ -54,15 +54,15 @@ Each version below lists: the **steps** in build order (each one small enough to
 
 **Decide first:**
 - How imported leads get hunted (Q3). This plan assumes **hunt starts on Take over**, the same trigger as accepting in Curate.
-- How you'll judge draft quality (Q7). The minimum is that the PR lead reviews the first 10 drafts before anyone else uses it.
+- How you'll judge draft quality (Q7). The minimum is that the PR lead judges the first 10 drafts blind before anyone else uses it.
 
 **Steps:**
-1. **`context/team.md`.** Write it by hand from the sponsorship packet and the two email templates. *Done: a member who isn't you reads it and says it sounds like the team.*
+1. **`context/team.md` + `context/templates/`.** Write `team.md` by hand from the sponsorship packet. Turn the two cold-email templates into slot templates, one per value pitch, in knows-FSAE and doesn't-know versions. *Done: a member who isn't you reads them and says they sound like the team.*
 2. **Model wiring.** Re-verify model ids, then write `src/lib/anthropic.ts` (per-call client, structured output). *Done: a tiny script returns a JSON object from the small model.*
 3. **Renderer port.** Write `src/lib/render.ts` with the cheap adapter only: fetch + Cheerio, honest user agent, rate limit. *Done: it returns text and links for a real company site, and fails cleanly on a dead one.*
 4. **Hunt.** Write `src/pipeline/hunt.ts` with ladder rungs 0–3. It re-reads status before each expensive step, sets `huntedAt`, and labels confidence honestly. *Done: run on 10 imported leads, every one ends `found`, `guessed` or Dead End, and none is labelled better than its evidence.*
 5. **Ownership.** Add the **Take over** action: conditional update, record the owner, start the hunt. *Done: two members clicking Take over on the same lead leaves one owner, and the other is told who got it.*
-6. **Draft.** Write `src/pipeline/draft.ts`. It picks the template by `knowsFsae`, branches on `contactMethod`, takes the hook only from retrieved facts, and refuses companies already contacted, sponsoring or declined this season. *Done: refusals happen for the 148 `Reaching out` rows, the 8 sponsors and the 8 declined; drafts for the others cite a real fact or use generic framing.*
+6. **Draft.** Write `src/pipeline/draft.ts`. It picks the template version by `knowsFsae`, asks the model only for the value-pitch choice and a one- or two-sentence hook, fills the slots in code, branches on `contactMethod`, takes the hook only from retrieved facts, and refuses companies already contacted, sponsoring or declined this season. *Done: refusals happen for the 148 `Reaching out` rows, the 8 sponsors and the 8 declined; drafts for the others cite a real fact or use generic framing.*
 7. **`/drafts`.** Build My leads / Everyone, confidence badges, Dead Ends with manual contact entry, season history, the editor, Approve → Copy → Mark sent, the Unresolved queue, Kill draft and Reject lead. *Done: one lead goes from Take over to marked sent with no step skipped, and `/companies` shows it as Contacted.*
 
 **Checks:**
@@ -75,7 +75,7 @@ Each version below lists: the **steps** in build order (each one small enough to
 - How "re-read before each step" replaces cancellation machinery.
 - How to make a model write only from facts you hand it.
 
-**Cost:** ~170 hunts plus drafts. Roughly $10 on the current models, or a few dollars on Haiku 5.5 for the bulk work.
+**Cost:** ~170 hunts plus drafts, all on Haiku 5.5 with thinking off. Under $1: a hunt costs about a tenth of a cent, and a draft hook about a fiftieth of a cent.
 
 ---
 
@@ -105,7 +105,7 @@ Each version below lists: the **steps** in build order (each one small enough to
 - How a code filter beats ever-louder prompt text.
 - How optimistic UI and conditional writes keep a fast screen honest.
 
-**Cost:** about $5 per 100 leads previewed. Places and Tavily stay inside their free monthly allowances at this volume.
+**Cost:** under $1 per 100 leads previewed on Haiku 5.5 with thinking off. Places and Tavily stay inside their free monthly allowances at this volume.
 
 ---
 

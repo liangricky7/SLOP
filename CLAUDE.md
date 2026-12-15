@@ -40,18 +40,18 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 
 ### Stage by stage
 
-- **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily/Brave (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter on the model's output**, never prompt text — a match is discarded whatever its score (the list itself is still TBD).
+- **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter**, never prompt text, and they run **in discover, before insert**, on what the API record already says (location, Places types, domain) — so an excluded company never costs a preview call. Only a rule that needs Preview's `category` runs after Preview. A match is discarded whatever its score. The list (decided 2026-12-15) lives in `src/pipeline/exclusions.ts`: **schools, universities and student/FSAE teams** (peers, not sponsors) and **government and nonprofits** (`.edu`, `.gov`, `.mil`, `.org` domains; Places school/government/worship types; names like *University*, *Foundation*, *Association*).
 - **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail`, set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
 - **Curate** (`/curate`, gate 1) — see Frontend. Accepting makes you the lead's owner.
-- **Hunt** — **starts automatically on accept** (the accept action kicks it off in the background; the keystroke never waits). Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
+- **Hunt** — **starts automatically on accept, and on Take over of a lead that hasn't been hunted** (the action kicks it off in the background; the click never waits). Take over is how the imported leads, which skip Curate, get hunted. Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
   0. `previewEmail` if Preview already found one (don't re-fetch)
   1. homepage fetch: `mailto:` links, visible addresses
   2. obvious contact/about/team pages on the same host
-  3. model *extraction* over fetched HTML (name + role + email that are on the page)
+  3. model *extraction* over fetched HTML (name + role + email that are on the page) — **only if rungs 0–2 found no address**; a found address ends the ladder
   4. Playwright render — **manual only**, a per-lead button on a dead end; each use increments `escalations`
 
   Sets `huntedAt` when done. Nothing found → confidence `none` = **Dead End**: kept, flagged in `/drafts`, never hidden or dropped.
-- **Draft** — only for leads the owner explicitly selects. Template by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). Uses team narrative + sponsorship framing from `team.md`, plus `sponsorAsk`, `notes`, `locality`; addresses the contact by name when known; company hook from retrieved facts only. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead with a `sent` email in the current season, and any lead whose sponsor status this season is `sponsor` or `declined`.** A company contacted in an earlier season may be drafted again, but the draft view shows its season history and the draft must not read as a first contact (see open question on renewals).
+- **Draft** — only for leads the owner explicitly selects. **Fill-in-the-blank templates, not free writing.** Hand-written templates live in `context/templates/`, read per invocation like `team.md`: fixed text (introduction, value pitch, sponsor-packet offer) with a few named slots. There is one template per value pitch, each in a knows-FSAE and a doesn't-know version; code picks the version by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). The model sees team narrative from `team.md`, the company's retrieved text, `sponsorAsk`, `notes` and `locality`, and returns JSON: which value-pitch template fits, plus a one- or two-sentence `hook` about the company. Code fills the slots (contact name when known, company name, hook) and assembles the email — **the model never writes the rest of it**. Hook from retrieved facts only; no usable fact → the template's generic line stays. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead with a `sent` email in the current season, and any lead whose sponsor status this season is `sponsor` or `declined`.** A company contacted in an earlier season may be drafted again, but the draft view shows its season history and the draft must not read as a first contact (see open question on renewals).
 - **Approve** (`/drafts`, gate 2) — see Frontend.
 
 ### Contact confidence
@@ -102,6 +102,8 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
 - **Identity port:** `src/lib/auth.ts` exports `currentMember(): Promise<{ email, name } | null>` and is the **only** module that knows how sign-in works. Everything else identifies people by **email** (stored as text, no users table), so swapping in the TigerRacing system's identity later is a one-file change.
 - **Team context is read per invocation:** every AI stage reads `context/team.md` when it runs — never cached in a module constant. Missing or empty file is a hard error naming the file.
 - **Structured output everywhere:** every model call uses tool use / structured output and returns JSON. No stage parses prose.
+- **Pay only for thinking that helps:** thinking bills as output, the expensive side. SLOP is meant to be functionally free, so **every** call — query planning, preview scoring, contact extraction, the draft hook — runs with thinking **disabled**. Turn it on for one stage only if a test shows that stage needs it.
+- **Prompt order is cache order:** `team.md` goes **first** in every prompt, byte-identical, with a `cache_control` breakpoint after it; everything per-lead comes after. Batch stages call the model **one lead at a time**, not in parallel — a cache entry only becomes readable once the first request has started answering, so parallel calls all pay full price. (The prompt cache lives at Anthropic; it doesn't break "read per invocation".)
 - **Partial failure stays consistent:** a stage that dies partway commits what finished.
 - **Scraping is polite:** honest user agent, rate limits, back off. Never bypass access controls, paywalls, or bot protection.
 
@@ -146,7 +148,7 @@ Only model columns the pipeline uses: `Notes` → `notes`, `Value` → `sponsorA
 
 Hand-written, the single source of truth every AI step reads. Two shapes in one file, deliberately: **structured facts** for the query planner, **prose narrative** for the email writer.
 
-Contents: identity (LSU TigerRacing, FSAE **Electric**, 12+ years, LSU's premier engineering team); roster and subteams; history and milestones; 501(c)(3) and tax-deductibility; what a sponsor gets (ROI) and ask tiers; brand narrative; **bucket definitions + prospect criteria** in prose with examples. Retune discovery by editing prose, not code. If you find yourself writing ever-more-emphatic prohibitions in it, that rule wants to be a code filter. Source assets: the sponsorship packet and the two cold-email templates (knows-FSAE / doesn't).
+Contents: identity (LSU TigerRacing, FSAE **Electric**, 12+ years, LSU's premier engineering team); roster and subteams; history and milestones; 501(c)(3) and tax-deductibility; what a sponsor gets (ROI) and ask tiers; brand narrative; **bucket definitions + prospect criteria** in prose with examples. Retune discovery by editing prose, not code. If you find yourself writing ever-more-emphatic prohibitions in it, that rule wants to be a code filter. Source assets: the sponsorship packet and the two cold-email templates (knows-FSAE / doesn't), which become the first files in `context/templates/`.
 
 ## Identity (dev-only sign-in)
 
@@ -182,7 +184,7 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - `contactConfidence` labeled on every lead by **more than color**; Dead Ends flagged, with the manual Playwright button and manual contact entry.
 - Unowned leads (all imports start here) show **Take over**; drafting needs an owner. Taking over someone else's lead names the previous owner in the confirmation toast.
 - The draft view shows the company's **season history** (contact and sponsor status per season) above the editor.
-- The owner selects leads to draft. Draft view: editable subject/body.
+- The owner selects leads to draft. Draft view: editable subject/body. **Editing is the main path**: a lead is drafted once, and changes are made by hand in the editor. Regenerating is a deliberate secondary action (it costs a new model call), never the default way to fix a draft.
 - **Approve** is explicit, per draft, never batched. **Copy email is disabled until approved.** Any edit to an approved draft returns it to `drafted`.
 - After copy the owner must resolve: **Mark sent** (sets `sentAt`, `sentBy`, `season`) or defer (stays in the visible Unresolved Queue). Optionally mark `replied` later.
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
@@ -199,18 +201,19 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 
 ## Stack
 
-TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily or Brave · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
+TypeScript/Node · Next.js App Router · Tailwind · shadcn/ui · **Supabase** (Postgres; Auth for dev sign-in only) · Drizzle over `postgres` (postgres-js) · `@supabase/ssr` (dev auth only) · Anthropic SDK · Google Places · Tavily · fetch + Cheerio · Playwright/chromium (manual escalation only) · ExcelJS (workbook) · tsx.
 
 Pinned at scaffold (2026-12): Next.js 16.5.1, React 19.3.1, TypeScript 7.0.2, Tailwind 4.3.5, Drizzle 0.45.4, postgres 4.3.0. `package.json` is the source of truth; pin `@supabase/ssr` exactly when it's added.
 
-Supabase free tier is enough for this data size, but **free projects pause after about a week idle** and the team works in bursts — check current terms, and expect to unpause or pay for a Pro project. Backup = `pg_dump` before anything risky.
+**Supabase stays on the free tier** — at most ~1k companies a season, mostly repeats, so Pro is not needed. Free projects **pause after about a week idle** and the team works in bursts: after a break, someone restores it from the dashboard (no data lost). Backup = `pg_dump` before anything risky.
 
-Models: small model for bulk work (query planning, preview scoring, contact extraction), strong model for drafting. Currently `claude-haiku-4-5` and `claude-sonnet-5` in `src/lib/anthropic.ts` — **re-verify at https://docs.claude.com/en/api/overview before building stages**; never append date suffixes to model ids.
+Models: **one small model for every stage**, because drafting only writes the hook. Currently `claude-haiku-5-5` ($0.10 / $0.50 per million tokens in / out), `MODEL` in `src/lib/anthropic.ts`. A stronger model only if the draft blind test (open question 7) says the hooks fall short — **re-verify at https://docs.claude.com/en/api/overview before building stages**; never append date suffixes to model ids.
 
 ## Layout
 
 ```
 context/team.md                 hand-written context, inlined into every AI prompt
+context/templates/              hand-written email templates with slots; Draft fills the slots
 src/db/                         schema.ts, index.ts (sole connection owner), normalize, season
 src/lib/                        keys, key-prompt, anthropic, auth (dev-only identity), search, render, sheet
 src/pipeline/                   import-sheet, discover, preview, hunt, draft
@@ -240,13 +243,13 @@ Add complexity only when a real need shows up — never in anticipation.
 
 ## Open questions (ask before implementing)
 
-1. **Hard exclusion list** — what must code always discard (geography, size, categories that never sponsor)? The enforcement point is fixed; the list isn't.
+1. ~~**Hard exclusion list**~~ — decided 2026-12-15: schools/student teams and government/nonprofits (see Discover). Add rules as discovery shows what slips through.
 2. **What earns `verified`?** Until answered, nothing writes it.
-3. **Hunting the imported leads** — ~170 `Need to reach out` rows land `accepted` without passing Curate, so auto-hunt-on-accept never fires for them. Hunt on **Take over**? By selection in `/drafts`? In batches?
+3. ~~**Hunting the imported leads**~~ — decided 2026-12-15: hunt on **Take over** (see Hunt).
 4. **Un-reject** — a mis-keyed `R` has no recovery after the undo window. Graveyard review screen?
-5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them.
+5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them. Decided 2026-12-15: **no caps for now** (every call is Haiku 5.5 with thinking off); revisit in v0.4 if spend shows up.
 6. **Relevance collapse** — if preview scores bunch around 0.5, sorting stops meaning anything. Detect it?
-7. **Draft quality** — how do we judge "researched, not mail-merged"?
+7. **Draft quality** — how do we judge "researched, not mail-merged"? First check: draft 10 real leads and have the PR lead judge them blind.
 8. **Renewals** — a past sponsor or a company contacted last season needs a different email from a cold one. A third template, or a flag on the existing two?
 9. **Hosting and the key** — the in-memory key gate needs a long-running server. If the TigerRacing system runs on serverless, the key needs a secret store, which breaks "never env-read". Decide when the host is known.
 10. **Host system identity** — what the TigerRacing system will hand `currentMember()`, and whether its people are keyed by email.
@@ -258,8 +261,8 @@ Add complexity only when a real need shows up — never in anticipation.
 - **Real identity** — replace the dev sign-in when SLOP merges into the TigerRacing system.
 - Roles, activity view, reply tracking beyond `replied`, analytics, contacts table, snooze.
 
-## Current state (2026-12-14)
+## Current state (2026-12-15)
 
-v0.1 in progress. Done: scaffold (`npm run dev` shows the key gate and unlocking works), `src/db/normalize.ts` + `season.ts` with checks (`npm test`), `src/db/schema.ts` and `src/db/index.ts`, pushed to the team's Supabase project (all three tables exist with RLS on and no policies). Next: workbook import, dev sign-in, `/companies` — one PR each. A clickable UI prototype of the key gate, `/curate`, `/drafts` and `/companies` exists as a design canvas (not in the repo).
+Done: scaffold and key gate; normalize/season with checks; schema on Supabase; all three screens (`/companies`, `/drafts`, `/curate`) on real tables; hunt (`src/pipeline/hunt.ts`, rungs 0–3, starts on accept and on Take over) and draft (`src/pipeline/draft.ts`, slot templates) wired into `/drafts`. **`context/team.md` and `context/templates/` are starter drafts** written from this spec only — replace them from the sponsorship packet and the team's templates before the first real draft. Shelved: workbook import (branch `v0.1-import`, waiting for the OneDrive file to download). Stand-in: `src/lib/auth.ts` treats the first `ALLOWED_EMAILS` entry as the member until Google sign-in lands. AI stages are tested with the model stubbed; the first live call happens when a member unlocks with a real key.
 
 Build order lives in [`ROADMAP.md`](ROADMAP.md): five usable versions — v0.1 the record (foundation, import, `/companies`), v0.2 work the backlog (`team.md`, render, hunt, draft, `/drafts`), v0.3 find new sponsors (search, discover, preview, `/curate`), v0.4 team-ready hardening, v1.0 merge into the TigerRacing system. Import still runs before any discovery, or discovery burns Places calls re-finding the 336 known companies.

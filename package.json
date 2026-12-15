@@ -7,13 +7,14 @@
     "build": "next build",
     "start": "next start -H localhost",
     "typecheck": "tsc",
-    "test": "tsx --test \"src/**/*.test.ts\"",
+    "test": "DATABASE_URL=postgres://unused@127.0.0.1:1/unused tsx --test \"src/**/*.test.ts\"",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.21.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
+    "cheerio": "1.2.0",
     "drizzle-orm": "0.45.4",
     "next": "16.5.1",
     "postgres": "4.3.0",
