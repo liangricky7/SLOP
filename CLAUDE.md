@@ -136,7 +136,7 @@ Sheet **`Potentail Sponsors`** — typo is real, match it exactly, never "fix" i
 | `Need to reach out` (172) | `accepted`, unowned | — (pre-vetted, skips Curate) | — |
 | `Reaching out` (148) | `accepted`, unowned | `sent`, `sentAt` = Date column | — |
 | `Accepted` (8) | `accepted`, unowned | `sent` | `sponsor` — **current sponsor, never cold-email** |
-| `Rejected` (8) | `accepted`, unowned | — | `declined` — the company said no; not draftable this season, back in play next season |
+| `Rejected` (8) | `accepted`, unowned | `sent` (they were asked) | `declined` — the company said no; not draftable this season, back in play next season |
 
 Only model columns the pipeline uses: `Notes` → `notes`, `Value` → `sponsorAsk` (best drafting input in the file), `Contact Method` → `contactMethod` (~100 are `Contact form`), `Local`/`National` → `locality`, plus `sheetRow`.
 
