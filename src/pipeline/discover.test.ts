@@ -61,3 +61,16 @@ test('preview: a reason survives only when its quote is retrieved; no site means
   const wall = await score(lead, { render: { render: async () => parse('https://acme.com/', '<p>Log in to continue</p>') }, ask: answer({ category: 'x', relevance: 0.5, why: 'x', evidence: null }) });
   assert.equal(wall.previewBasis, 'metadata', 'a login wall is not a read site');
 });
+
+test('review swarm: exclusions, own sites and builder domains on real-world names', () => {
+  const ex = (name: string, website: string | null = null, types: string[] = []) => excluded({ name, domain: normalizeDomain(website), website, types });
+  for (const n of ['LSU Tiger Racing', 'Tulane Robotics Club', 'Rice Electric Vehicle Team', 'Acme Foundation, Inc.', 'City of Baton Rouge']) assert.ok(ex(n), n);
+  assert.ok(ex('Central High', 'https://stpsb.k12.la.us'), 'k12 on the raw host');
+  for (const n of ['State of the Art Machining', 'Academy Sports + Outdoors', 'Church & Dwight', "Sam's Club", 'Acme Motorsports']) assert.equal(ex(n), null, n);
+  assert.equal(ownSite('Louisiana Machine Works', 'https://louisianadirectory.com'), null);
+  assert.equal(ownSite('Smith and Sons', 'https://andersonnews.com'), null);
+  assert.equal(ownSite('Acme Electric', 'https://acme.com'), 'https://acme.com');
+  assert.equal(normalizeDomain('https://joes-garage.wixsite.com/home'), 'joes-garage.wixsite.com');
+  assert.equal(normalizeDomain('https://linktr.ee/acme'), null);
+  assert.equal(normalizeDomain('http://192.168.1.10'), null);
+});

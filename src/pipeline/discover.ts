@@ -1,3 +1,4 @@
+import { parseArgs } from 'node:util';
 import { db } from '@/db';
 import { identityOf, normalizeCompany, normalizeDomain, sameCompany, type CompanyIdentity } from '@/db/normalize';
 import { leads } from '@/db/schema';
@@ -41,12 +42,16 @@ const NAME_TASK = `Each numbered item below is a web search result (title and ex
 If it does, give the company's name exactly as it is written in that item's title or excerpt. Otherwise give null.
 Return one entry per item, in order.`;
 
-/** A web result's site counts as the company's only when its domain carries a word of the name (not a news site that mentions them). */
+/**
+ * A web result's site counts as the company's only when its domain spells the name (acmebatteries.com,
+ * acme.com for "Acme Electric", smithandsons.com for "Smith"), not when it merely shares a word with it
+ * (louisianadirectory.com for "Louisiana Machine Works").
+ */
 export function ownSite(name: string, website: string | null): string | null {
   const label = normalizeDomain(website)?.split('.')[0];
-  if (!label) return null;
-  const key = normalizeCompany(name);
-  return key.split(' ').some((w) => w.length >= 3 && label.includes(w)) || key.replace(/ /g, '').includes(label) ? website : null;
+  const joined = normalizeCompany(name).replace(/ /g, '');
+  if (!label || label.length < 3 || joined.length < 3) return null;
+  return joined.includes(label) || label.startsWith(joined) ? website : null;
 }
 
 /** Web results are pages; name the company only when the name is written in the result itself. */
@@ -65,8 +70,7 @@ export async function nameWebHits(hits: Hit[], askModel = ask): Promise<Hit[]> {
 }
 
 async function main() {
-  const at = process.argv.indexOf('--count');
-  const want = at > 0 ? Number(process.argv[at + 1]) : 20;
+  const want = Number(parseArgs({ options: { count: { type: 'string', default: '20' } } }).values.count);
   if (!Number.isInteger(want) || want < 1) throw new Error('--count must be a positive whole number.');
   const n = Math.max(4, Math.ceil(want / 4));
   const { queries } = await ask<{ queries: Planned[] }>({
@@ -107,7 +111,7 @@ async function main() {
         continue;
       }
       seen.push(id); // excluded ones too, so a later query doesn't re-check them
-      const why = excluded({ name: h.name, domain: id.domain, types: h.types });
+      const why = excluded({ name: h.name, domain: id.domain, website: h.website, types: h.types });
       if (why) {
         tally.excluded++;
         console.log(`  excluded ${h.name}: ${why}`);

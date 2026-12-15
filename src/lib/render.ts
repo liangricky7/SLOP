@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio';
+import { normalizeDomain } from '@/db/normalize';
 
 /** What a stage gets back from a page: its readable text, its links, and any email addresses on it. */
 export type Page = { url: string; text: string; links: { href: string; text: string }[]; emails: string[] };
@@ -19,7 +20,9 @@ const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2_000_000;
 const lastHit = new Map<string, number>();
 
-const bare = (u: string) => new URL(u).hostname.replace(/^www\./, '');
+export const bare = (u: string) => new URL(u).hostname.replace(/^www\./, '');
+/** The company a URL belongs to: its registrable domain (us.acme.com and acme.com are one site). */
+const site = (u: string) => normalizeDomain(u) ?? bare(u);
 
 /** Reserve this host's next slot before sleeping, so concurrent fetches queue a second apart. */
 async function politeWait(host: string) {
@@ -38,13 +41,13 @@ export const cheap: Renderer = {
     } catch {
       return null;
     }
-    await politeWait(url.host);
+    await politeWait(site(url.href)); // www.acme.com and acme.com share one slot
     try {
       const res = await fetch(url, { headers: { 'user-agent': USER_AGENT, accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) });
       // 429/403/503 and friends: back off by giving up on this page. No retries, no workarounds.
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null;
       // Redirected off the company's site (parked or resold domain): not a page they control.
-      if (res.url && bare(res.url) !== bare(url.href)) return null;
+      if (res.url && site(res.url) !== site(url.href)) return null;
       const html = await res.text();
       if (html.length > MAX_BYTES) return null;
       return parse(res.url || url.href, html);
@@ -70,7 +73,8 @@ export function parse(url: string, html: string): Page {
   $('script, style, noscript, svg, template').remove();
   // .text() glues neighbouring elements together ("info@acme.com<br>Baton" -> "info@acme.combaton"): space them first.
   $('br').replaceWith(' ');
-  $('p, div, li, td, th, tr, h1, h2, h3, h4, h5, h6, a, span, section, article, header, footer, address, dt, dd').append(' ');
+  $('body *').prepend(' ').append(' '); // linear, unlike before/after; inline tags too: "<b>Email:</b>info@acme.com<b>Phone</b>" must not read "info@acme.comphone"
+
   const links = $('a[href]')
     .map((_, a) => {
       try {
@@ -87,7 +91,7 @@ export function parse(url: string, html: string): Page {
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 // Things shaped like addresses that aren't anyone's inbox.
-const JUNK = /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|domain|email|sentry|wixpress|sentry-next)\.|^(no-?reply|donotreply)@/i;
+const JUNK = /\.(png|jpe?g|gif|svg|webp|avif|css|js)$|@(example|domain|email|sentry|wixpress|sentry-next)\.|\.sentry\.io$|^(no[-_]?reply|donotreply|mailer-daemon)@/i;
 
 /** Every distinct address written on the page, including "name [at] site [dot] com". Lowercased. */
 export function findEmails(text: string): string[] {
@@ -98,11 +102,18 @@ export function findEmails(text: string): string[] {
 
 // Inboxes nobody reads for sponsorship asks.
 const USELESS = /^(privacy|legal|abuse|webmaster|postmaster|dmca|unsubscribe|security|careers|jobs|hr|recruiting|billing|accounts?payable|ap)@/;
-const RANK = [/sponsor/, /partner/, /marketing|community|outreach|events|pr@|media/, /^(info|contact|hello|hi|inquiries|general)@/, /./];
+const RANK = [/sponsor/, /partner/, /marketing|community|outreach|events|^pr@|media/, /^(info|contact|hello|hi|inquiries|general)@/, /./];
 
-/** The address most likely to reach someone who handles sponsorship, or null. Shared by Preview and Hunt. */
-export function pickEmail(emails: string[]): string | null {
-  const usable = emails.filter((e) => !USELESS.test(e));
+const FREEMAIL = /@(gmail|yahoo|outlook|hotmail|icloud|aol|me|live|msn|att|bellsouth|cox|comcast)\.(com|net)$/;
+
+/**
+ * The address most likely to reach someone who handles sponsorship, or null. Shared by Preview and Hunt.
+ * With `pageUrl`, only the company's own domain or a personal mailbox (a small shop's Gmail) counts,
+ * not another business's address (the web designer's in the footer, the site builder's).
+ */
+export function pickEmail(emails: string[], pageUrl?: string): string | null {
+  const own = pageUrl && normalizeDomain(pageUrl);
+  const usable = emails.filter((e) => !USELESS.test(e) && (!own || normalizeDomain(e.split('@')[1]) === own || FREEMAIL.test(e)));
   for (const re of RANK) {
     const hit = usable.find((e) => re.test(e));
     if (hit) return hit;

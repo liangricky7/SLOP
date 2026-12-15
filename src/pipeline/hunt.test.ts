@@ -83,3 +83,14 @@ test('helpers: ranking, same-site pages, guesses', () => {
   assert.equal(guessEmail('José  Álvarez-Ruiz', 'a.com'), 'jose.alvarez-ruiz@a.com');
   assert.equal(guessEmail('Cher', 'a.com'), null);
 });
+
+test('review swarm: inline tags, other businesses’ inboxes, social profiles, name suffixes', async () => {
+  assert.deepEqual(parse('https://acme.com/', '<p><strong>Email:</strong>info@acme.com<strong>Phone:</strong></p>').emails, ['info@acme.com']);
+  assert.equal(pickEmail(['hello@pixelco.design', 'info@acme.com'], 'https://acme.com/'), 'info@acme.com');
+  assert.equal(pickEmail(['hello@pixelco.design'], 'https://acme.com/'), null);
+  assert.equal(pickEmail(['acmeshop@gmail.com'], 'https://acme.com/'), 'acmeshop@gmail.com');
+  assert.equal(guessEmail('Dr. John Smith', 'acme.com'), 'john.smith@acme.com');
+  assert.equal(guessEmail('Jane Doe, MBA', 'acme.com'), 'jane.doe@acme.com');
+  const never = { render: { render: async () => assert.fail('fetched a profile') }, ask: (async () => assert.fail()) as Ask, stillAccepted: async () => true };
+  assert.equal((await climb({ website: 'https://www.facebook.com/acmeshop', previewEmail: null }, never)) as Contact, (await climb({ website: null, previewEmail: null }, never)) as Contact);
+});

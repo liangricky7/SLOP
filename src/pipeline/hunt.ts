@@ -1,9 +1,9 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '@/db';
-import { normalizeDomain } from '@/db/normalize';
+import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
-import { cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
+import { bare, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
 
 export type Contact = {
   name: string | null;
@@ -26,14 +26,14 @@ const MAX_SUBPAGES = 3;
 export async function climb(lead: { website: string | null; previewEmail: string | null }, deps: Deps): Promise<Contact | 'stopped' | 'unreachable'> {
   // 0. Preview already read an address off the site: reuse it, capped at `found`.
   if (lead.previewEmail) return { ...NONE, email: lead.previewEmail.toLowerCase(), confidence: 'found', source: 'preview' };
-  if (!lead.website) return NONE;
+  if (!lead.website || !normalizeDomain(lead.website)) return NONE; // no site, or only a Facebook/Yelp profile: not theirs to read
 
   // 1. Homepage: mailto links and visible addresses.
   if (!(await deps.stillAccepted())) return 'stopped';
   const home = await deps.render.render(lead.website);
   if (!home) return 'unreachable'; // a timeout or 503 today must not become a permanent Dead End
   const pages = [home];
-  let email = pickEmail(home.emails);
+  let email = pickEmail(home.emails, home.url);
   if (email) return { ...NONE, email, confidence: 'found' };
 
   // 2. Obvious contact/about/team pages on the same site.
@@ -42,7 +42,7 @@ export async function climb(lead: { website: string | null; previewEmail: string
     const page = await deps.render.render(url);
     if (!page) continue;
     pages.push(page);
-    if ((email = pickEmail(page.emails))) return { ...NONE, email, confidence: 'found' };
+    if ((email = pickEmail(page.emails, page.url))) return { ...NONE, email, confidence: 'found' };
   }
 
   // 3. Only now (no address anywhere): ask the model to read the pages for a person.
@@ -62,7 +62,7 @@ export async function climb(lead: { website: string | null; previewEmail: string
   const name = onPage(found.name);
   const role = name ? onPage(found.role) : null;
   const written = found.email?.toLowerCase();
-  if (written && findEmails(all).includes(written)) return { ...NONE, name, role, email: written, confidence: 'found' };
+  if (written && pickEmail([written], home.url) && findEmails(all).includes(written)) return { ...NONE, name, role, email: written, confidence: 'found' };
   const guess = name && guessEmail(name, normalizeDomain(lead.website));
   if (guess) return { ...NONE, name, role, email: guess, confidence: 'guessed' };
   return { ...NONE, name, role };
@@ -82,12 +82,11 @@ const PERSON = {
 
 
 const CONTACTISH = /contact|about|team|staff|people|leadership|sponsor|partner|community|giving/i;
-const host = (u: string) => new URL(u).hostname.replace(/^www\./, '');
 
 /** Up to three same-site pages whose link or URL looks like contact/about/team, contact pages first. */
 export function contactPages(home: Page): string[] {
   const urls = home.links
-    .filter((l) => host(l.href) === host(home.url) && (CONTACTISH.test(l.text) || CONTACTISH.test(new URL(l.href).pathname)))
+    .filter((l) => bare(l.href) === bare(home.url) && (CONTACTISH.test(l.text) || CONTACTISH.test(new URL(l.href).pathname)))
     .map((l) => l.href.split('#')[0])
     .filter((u) => u !== home.url.split('#')[0]);
   return [...new Set(urls)].sort((a, b) => Number(/contact/i.test(b)) - Number(/contact/i.test(a))).slice(0, MAX_SUBPAGES);
@@ -95,14 +94,11 @@ export function contactPages(home: Page): string[] {
 
 /** first.last@domain from a two-plus-word name. Always labelled `guessed`: SLOP never sees a bounce. */
 export function guessEmail(name: string, domain: string | null): string | null {
-  const parts = name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z\s-]/g, '')
-    .split(/\s+/)
+  const parts = (personName(name) ?? [])
+    .map((w) => fold(w).replace(/[^a-z-]/g, ''))
     .filter(Boolean);
-  return domain && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
+  // joes.wixsite.com takes no mail: nothing to guess at.
+  return domain && !SITE_BUILDER.test(domain.split('.').slice(-2).join('.')) && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
 }
 
 /**

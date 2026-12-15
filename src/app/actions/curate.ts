@@ -1,9 +1,9 @@
 'use server';
 
-import { and, eq, gt, isNotNull, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
-import { leads } from '@/db/schema';
+import { emails, leads } from '@/db/schema';
 import type { Result } from './companies';
 import { guard, UNDO_WINDOW } from '../guard';
 import { huntLater } from '../hunt-later';
@@ -18,8 +18,8 @@ export async function decide(leadId: string, kind: Decision): Promise<Result> {
     .update(leads)
     .set(
       kind === 'reject'
-        ? { status: 'rejected', rejectedAt: new Date(), rejectedBy: me.email }
-        : { status: 'accepted', knowsFsae: kind === 'fsae', acceptedAt: new Date(), acceptedBy: me.email, ownerEmail: me.email },
+        ? { status: 'rejected', rejectedAt: sql`now()`, rejectedBy: me.email } // the DB clock, same as UNDO_WINDOW
+        : { status: 'accepted', knowsFsae: kind === 'fsae', acceptedAt: sql`now()`, acceptedBy: me.email, ownerEmail: me.email },
     )
     .where(undecided)
     .returning({ id: leads.id });
@@ -32,7 +32,7 @@ export async function decide(leadId: string, kind: Decision): Promise<Result> {
   return { ok: true, message: kind === 'reject' ? 'Rejected. It won’t come back after this.' : 'Accepted. It’s yours.' };
 }
 
-/** The immediate undo: only your own Curate decision, within the window, and not after a member entered a contact by hand.
+/** The immediate undo: only your own Curate decision, within the window, and not after a contact was entered by hand or a draft written.
  * A hunt's result stays on the lead (it's still true, and saves a re-hunt if it's accepted again). */
 export async function undoDecision(leadId: string, kind: Decision): Promise<Result> {
   const me = await guard();
@@ -46,9 +46,11 @@ export async function undoDecision(leadId: string, kind: Decision): Promise<Resu
       : await db
           .update(leads)
           .set({ status: 'discovered', knowsFsae: false, acceptedAt: null, acceptedBy: null, ownerEmail: null })
-          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email), gt(leads.acceptedAt, UNDO_WINDOW), or(isNull(leads.contactSource), ne(leads.contactSource, 'manual'))))
+          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email), gt(leads.acceptedAt, UNDO_WINDOW), or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
+            // A draft (maybe copied, maybe sent) would be orphaned and the company left open to a second member.
+            notExists(db.select({ id: emails.id }).from(emails).where(eq(emails.leadId, leads.id)))))
           .returning({ id: leads.id });
-  if (!rows.length) return { ok: false, message: 'Can’t undo: the lead changed since.' };
+  if (!rows.length) return { ok: false, message: 'Can’t undo: over 10 minutes passed, it has a draft now, or the lead changed since.' };
   revalidatePath('/', 'layout');
   return { ok: true, message: 'Undone.' };
 }

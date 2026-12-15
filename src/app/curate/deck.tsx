@@ -21,6 +21,12 @@ const VERB: Record<Decision, string> = { accept: 'Accepted', fsae: 'Accepted (kn
 const kbd = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-b-2 border-zinc-300 bg-white px-1 text-[11px] font-semibold text-zinc-800';
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const UNDO_MS = 10 * 60_000; // matches UNDO_WINDOW on the server
+/** Decision buttons: a held Enter or a double-click is still one decision. */
+const once = (fn: () => void) => ({
+  onClick: (e: React.MouseEvent) => (e.stopPropagation(), e.detail <= 1 && fn()),
+  onKeyDown: (e: React.KeyboardEvent) => e.repeat && e.preventDefault(),
+});
 
 /**
  * Gate 1. One keystroke = one decision: the lead leaves the queue at once and the
@@ -30,7 +36,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
   const [queue, setQueue] = useState(initial);
   const [cur, setCur] = useState(0);
   const [list, setList] = useState(false);
-  const [last, setLast] = useState<{ lead: Lead; idx: number; kind: Decision } | null>(null);
+  const [last, setLast] = useState<{ lead: Lead; idx: number; kind: Decision; at: number } | null>(null);
   const [toast, setToast] = useState('');
   const [drag, setDrag] = useState({ dx: 0, dy: 0, active: false, flying: false });
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -38,6 +44,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
   const lead = queue[cur];
 
   const seq = useRef(0); // Undo belongs to the latest decision, whichever save returns first
+  const fails = useRef<string[]>([]); // every unsaved lead since the last save, not just the latest
 
   async function commit(kind: Decision) {
     const idx = cur;
@@ -49,10 +56,18 @@ export function Deck({ initial }: { initial: Lead[] }) {
     setLast(null);
     setToast(`${VERB[kind]} ${l.name}${kind === 'reject' ? ' — it won’t come back after this.' : ' — it’s yours.'}`);
     const r = await attempt(decide(l.id, kind));
-    if (r.ok) return void (n === seq.current && setLast({ lead: l, idx, kind }));
-    // Someone else decided it: leave it gone and say who. Anything else: put it back.
-    if (!/^Already/.test(r.message)) setQueue((q) => [...q.slice(0, idx), l, ...q.slice(idx)]);
-    setToast(`${l.name}: ${r.message}`);
+    if (r.ok) {
+      fails.current = [];
+      return void (n === seq.current && setLast({ lead: l, idx, kind, at: Date.now() }));
+    }
+    // Someone else decided it: leave it gone and say who. Anything else: put it back, without moving
+    // the cursor onto it (the next keystroke is meant for the lead on screen now).
+    if (!/^Already/.test(r.message)) {
+      setQueue((q) => [...q.slice(0, idx), l, ...q.slice(idx)]);
+      setCur((c) => (c >= idx ? c + 1 : c));
+    }
+    fails.current.push(`${l.name}: ${r.message}`);
+    setToast(fails.current.join(' · '));
   }
 
   function fling(kind: Decision) {
@@ -68,8 +83,9 @@ export function Deck({ initial }: { initial: Lead[] }) {
 
   async function undo() {
     if (!last) return;
-    const { lead: l, idx, kind } = last;
+    const { lead: l, idx, kind, at: when } = last;
     setLast(null);
+    if (Date.now() - when > UNDO_MS) return setToast(`${l.name}: too late to undo (10 minutes).`);
     const r = await attempt(undoDecision(l.id, kind));
     if (!r.ok) return setToast(`${l.name}: ${r.message}`);
     const at = Math.min(idx, queue.length);
@@ -99,6 +115,10 @@ export function Deck({ initial }: { initial: Lead[] }) {
     return () => window.removeEventListener('keydown', h);
   }, []);
   const move = (d: number) => setCur((c) => Math.max(0, Math.min(queue.length - 1, c + d)));
+  // A decided row unmounts with the button that had focus; hand focus to the next lead's Accept, not <body>.
+  useEffect(() => {
+    if (list && document.activeElement === document.body) document.querySelector<HTMLButtonElement>('[role=listitem][aria-current=true] button')?.focus();
+  }, [list, queue, cur]);
 
   const { dx, dy } = drag;
   const pA = clamp(dx / SWIPE), pR = clamp(-dx / SWIPE), pF = Math.abs(dx) < 60 ? clamp(-dy / SWIPE) : 0;
@@ -171,13 +191,13 @@ export function Deck({ initial }: { initial: Lead[] }) {
                 <span className="text-xs text-zinc-600">Source: {l.source}</span>
                 {i === cur && (
                   <span className="ml-auto inline-flex flex-wrap gap-2">
-                    <button onClick={(e) => (e.stopPropagation(), commit('accept'))} className={primary}>
+                    <button {...once(() => commit('accept'))} className={primary}>
                       Accept <kbd className={kbd}>A</kbd>
                     </button>
-                    <button onClick={(e) => (e.stopPropagation(), commit('fsae'))} className={`${secondary} border-tiger text-tiger`}>
+                    <button {...once(() => commit('fsae'))} className={`${secondary} border-tiger text-tiger`}>
                       Accept · knows FSAE <kbd className={kbd}>F</kbd>
                     </button>
-                    <button onClick={(e) => (e.stopPropagation(), commit('reject'))} className={danger}>
+                    <button {...once(() => commit('reject'))} className={danger}>
                       Reject <kbd className={kbd}>R</kbd>
                     </button>
                   </span>
@@ -193,7 +213,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
               {queue.length > 1 && <div aria-hidden className="absolute inset-x-3.5 top-3.5 -bottom-2.5 rounded-[14px] border border-zinc-200 bg-white" />}
               <article
                 tabIndex={0}
-                aria-label={`${lead.name}, relevance ${lead.relevance.toFixed(2)}. Right arrow accepts, left arrow rejects, F accepts as knows FSAE.`}
+                aria-label={`${lead.name}, relevance ${lead.relevance.toFixed(2)}${lead.basis === 'metadata' ? ' (metadata only, site not read)' : ''}. Right arrow accepts, left arrow rejects, F accepts as knows FSAE.`}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || drag.flying || (e.target as Element).closest('a')) return;
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -210,10 +230,11 @@ export function Deck({ initial }: { initial: Lead[] }) {
                   else setDrag({ dx: 0, dy: 0, active: false, flying: false }); // let go early = cancel
                 }}
                 onPointerCancel={() => ((start.current = null), setDrag({ dx: 0, dy: 0, active: false, flying: false }))}
-                className={`absolute inset-0 flex cursor-grab touch-none select-none flex-col rounded-[14px] border-2 bg-white px-6 py-5 shadow-[0_10px_30px_rgba(24,24,27,0.10)] active:cursor-grabbing ${pA > 0.2 || pF > 0.2 ? 'border-tiger' : pR > 0.2 ? 'border-red-700' : 'border-zinc-200'} ${drag.flying ? 'pointer-events-none' : ''}`}
+                className={`absolute inset-0 flex cursor-grab touch-none select-none flex-col rounded-[14px] border-2 bg-white px-6 py-5 shadow-[0_10px_30px_rgba(24,24,27,0.10)] active:cursor-grabbing motion-reduce:[rotate:none]! motion-reduce:transition-none! ${pA > 0.2 || pF > 0.2 ? 'border-tiger' : pR > 0.2 ? 'border-red-700' : 'border-zinc-200'} ${drag.flying ? 'pointer-events-none' : ''}`}
                 style={{
-                  transform: `translate(${dx}px, ${dy}px) rotate(${(dx / 22).toFixed(1)}deg)`,
-                  transition: drag.active ? 'none' : 'transform 190ms ease-out, border-color 120ms',
+                  translate: `${dx}px ${dy}px`,
+                  rotate: `${(dx / 22).toFixed(1)}deg`,
+                  transition: drag.active ? 'none' : 'translate 190ms ease-out, rotate 190ms ease-out, border-color 120ms',
                 }}
               >
                 <div className="relative flex h-7 items-center justify-between">
@@ -224,13 +245,13 @@ export function Deck({ initial }: { initial: Lead[] }) {
                   <span className={`${stamp} absolute left-0 -rotate-6 border-red-700 text-red-700`} style={{ opacity: pR }}>Reject</span>
                   <span className={`${stamp} rotate-6 border-tiger text-tiger`} style={{ opacity: pA }}>Accept</span>
                 </div>
-                <div className="flex flex-1 flex-col justify-center gap-2.5">
+                <div className="flex min-h-0 flex-1 flex-col justify-center-safe gap-2.5 overflow-hidden break-words">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
                     <h2 className="text-[26px] font-bold">{lead.name}</h2>
                     {lead.category && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-700">{lead.category}</span>}
                   </div>
                   <Site website={lead.website} domain={lead.domain} className="self-start text-sm" />
-                  <p className="mt-1.5 text-base leading-normal text-zinc-800">{lead.why}</p>
+                  <p className="mt-1.5 line-clamp-5 text-base leading-normal text-zinc-800">{lead.why}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-zinc-100 pt-3.5">
                   <span className="text-xs text-zinc-600">Source: {lead.source}</span>
@@ -243,13 +264,13 @@ export function Deck({ initial }: { initial: Lead[] }) {
               </article>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              <button onClick={() => fling('reject')} className={`${danger} h-12 rounded-full px-5 text-sm`}>
+              <button {...once(() => fling('reject'))} className={`${danger} h-12 rounded-full px-5 text-sm`}>
                 ✕ Reject
               </button>
-              <button onClick={() => fling('fsae')} className={`${secondary} h-12 rounded-full border-tiger px-5 text-sm text-tiger`}>
+              <button {...once(() => fling('fsae'))} className={`${secondary} h-12 rounded-full border-tiger px-5 text-sm text-tiger`}>
                 Accept · knows FSAE
               </button>
-              <button onClick={() => fling('accept')} className={`${primary} h-12 rounded-full px-5 text-sm`}>
+              <button {...once(() => fling('accept'))} className={`${primary} h-12 rounded-full px-5 text-sm`}>
                 ✓ Accept
               </button>
             </div>
@@ -261,7 +282,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
       {/* Always in the page, so screen readers announce the first message too. */}
       <div role="status" className={toast ? 'sticky bottom-4 flex items-center gap-4 self-center rounded-lg bg-zinc-900 py-2.5 pl-4 pr-3 text-[13px] text-white shadow-lg' : 'sr-only'}>
         {toast}
-        {last && (
+        {last && Date.now() - last.at < UNDO_MS && (
           <button onClick={undo} className={`${gold} h-7`}>
             Undo <kbd className={kbd}>U</kbd>
           </button>

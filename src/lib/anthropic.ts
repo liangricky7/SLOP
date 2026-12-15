@@ -35,7 +35,13 @@ export async function readContext(file: string): Promise<string> {
 /** JSON schema for "a string, or null when the text doesn't say". */
 export const nullable = { anyOf: [{ type: 'string' }, { type: 'null' }] };
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+// Curly quotes and the ellipsis character fold to ASCII: the model often straightens them when quoting.
+// Parse spaces every element, so "<b>Acme</b>, a shop" reads "Acme , a shop": drop space before punctuation on both sides.
+const squash = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/\s+/g, ' ').replace(/\s+(?=[,.;:!?)])/g, '').trim().toLowerCase();
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Words that open a sentence without naming anything; everything else capitalized counts as a name.
+const STARTERS = 'the this that these those its it their they there here since as with from in at for on by after when while congratulations thanks thank'.split(' ');
+const NUMBER_WORD = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|hundreds?|thousands?|millions?|billions?)\b/gi;
 
 /**
  * Provenance check for a model's claim about a company (a draft hook, a preview reason).
@@ -49,10 +55,15 @@ export function supported(claim: string | null, evidence: string | null, retriev
   const text = squash(retrieved);
   const quote = squash(evidence);
   if (quote.length < 12 || !text.includes(quote)) return false;
-  const free = new Set([...squash(allowed).split(' '), 'you', 'your', 'yours', 'we', 'our', 'i', 'lsu', 'tigerracing', 'formula', 'sae']);
-  // Specifics: numbers, and capitalized words that don't start a sentence.
-  const specifics = [...claim.matchAll(/(?<![.!?]\s|^)\b([A-Z][\w&'-]*|\d[\d,.%]*)/g)].map((m) => m[1].toLowerCase().replace(/[.,]+$/, ''));
-  return specifics.every((w) => free.has(w) || text.includes(w));
+  const free = new Set([...squash(allowed).split(' '), ...STARTERS, 'you', 'your', 'yours', 'we', 'our', 'i', 'lsu', 'tigerracing', 'formula', 'sae']);
+  const onPage = (w: string, tail = '') => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(w)}${tail}($|[^\\p{L}\\p{N}])`, 'u').test(text);
+  // Specifics: numbers (in digits or words) and every capitalized word, the first one too ("Tesla relies on you").
+  // Whole words: "5 states" isn't supported by "50 states", nor "EV" by "every".
+  const named = [...claim.matchAll(/(?<![.!?]\s|^)\b([A-Z][\w&'-]*|\d[\d,.%]*)/g), ...claim.matchAll(NUMBER_WORD)].map((m) => m[1].toLowerCase().replace(/[.,]+$/, ''));
+  // A sentence's first word may be a verb in another form ("Machines …" from "we machine …"): its stem must be on the page.
+  const openers = [...claim.matchAll(/(?<=[.!?]\s|^)([A-Z][\w&'-]*)/g)].map((m) => m[1].toLowerCase());
+  const stem = (w: string) => w.replace(/(es|s|ed|ing)$/, '');
+  return named.every((w) => free.has(w) || onPage(w)) && openers.every((w) => free.has(w) || onPage(w) || (stem(w).length >= 4 && onPage(stem(w), '(e|es|s|ed|ing)?')));
 }
 
 /** One model call: what to do, what to read, and the JSON shape to return. */

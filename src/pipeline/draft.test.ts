@@ -61,3 +61,22 @@ test('every real template in context/templates parses and fills', async () => {
     for (const knowsFsae of [true, false]) compose(t, { companyName: 'Acme', contactName: null, knowsFsae }, null, 'Pat');
   }
 });
+
+test('review swarm: supported() checks openers, whole words and number words', () => {
+  const page = 'We machine aluminum race parts for 50 states. Precision CNC work for every industry since 1987.';
+  const q = 'machine aluminum race parts';
+  assert.ok(supported('Machines aluminum race parts.', q, page));
+  assert.ok(!supported('Tesla relies on your engineering services.', q, page));
+  assert.ok(!supported('You ship to 5 states.', q, page));
+  assert.ok(!supported('You sponsor three race teams.', q, page));
+  assert.ok(supported('You serve all 50 states.', q, page));
+});
+
+test('review swarm: greetings only from one person in First Last order', () => {
+  const t = { versions: { 'knows-fsae': { subject: 's', body: '{{greeting}}' }, 'new-to-fsae': { subject: 's', body: '{{greeting}}' } }, genericHook: '' } as unknown as Parameters<typeof compose>[0];
+  const hi = (contactName: string) => compose(t, { companyName: 'Acme', contactName, knowsFsae: true }, null, 'me').body;
+  assert.equal(hi('Dr. Jane Smith'), 'Hi Jane,');
+  assert.equal(hi('John Smith Jr.'), 'Hi John,');
+  assert.equal(hi('Smith, John'), 'Hello Acme team,');
+  assert.equal(hi('Mr. and Mrs. Smith'), 'Hello Acme team,');
+});

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads, sponsorships } from '@/db/schema';
+import { personName } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
 import { ask, nullable, readContext, supported } from '@/lib/anthropic';
 import { cheap } from '@/lib/render';
@@ -51,10 +52,7 @@ export function compose(
   sender: string,
 ): { subject: string; body: string } {
   const v = t.versions[lead.knowsFsae ? 'knows-fsae' : 'new-to-fsae'];
-  const first = lead.contactName
-    ?.trim()
-    .split(/\s+/)
-    .find((w) => !/^(dr|mr|mrs|ms|mx|miss|prof|sir)\.?$/i.test(w));
+  const first = lead.contactName ? personName(lead.contactName)?.[0] : undefined;
   const slots = { company: lead.companyName, sender, greeting: first ? `Hi ${first},` : `Hello ${lead.companyName} team,` };
   return { subject: fill(v.subject, slots), body: fill(v.body, { ...slots, hook: hook ?? fill(t.genericHook, slots) }) };
 }
@@ -109,7 +107,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
     lead.locality && `Local or national (team's note): ${lead.locality}`,
     lead.sponsorAsk && `What the team wants to ask them for: ${lead.sponsorAsk}`,
     lead.notes && `Team's private notes (context only, never quote or repeat them):\n${lead.notes}`,
-    page ? `Their website text (${page.url}):\n${page.text.slice(0, 8000)}` : 'Their website could not be read.',
+    page ? `Their website text (${page.url}):\n${siteText}` : 'Their website could not be read.',
   ]
     .filter(Boolean)
     .join('\n\n');
