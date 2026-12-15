@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
-import { markReplied, takeOver, undoReject } from '../actions/drafts';
+import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
 import { CONTACT_CLASS, CONTACT_LABEL, gold, primary, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL } from '../ui';
@@ -196,7 +196,12 @@ function Detail({
             <span className="font-mono text-[13px]">{l.contactEmail}</span>
           </p>
         )}
-        {!l.contactEmail && !l.huntedAt && <p className="text-zinc-700">Not hunted yet. Automatic contact hunting isn’t built yet; until then, enter a contact by hand.</p>}
+        {!l.contactEmail && !l.huntedAt && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-zinc-700">Not hunted yet. Hunting starts when the lead is accepted or taken over; refresh in a moment to see what it found.</p>
+            {mine && <Act run={findContact.bind(null, l.id)} label="Find contact now" />}
+          </div>
+        )}
         {!l.contactEmail && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-zinc-700">Dead end: no address on the company&apos;s own pages. Enter one by hand, or render the site in a browser.</p>
@@ -236,12 +241,7 @@ function Detail({
           </span>
           {blockedWhy && mine && at(h, l.id, season).contact === 'contacted' && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
           {!blockedWhy && mine && !formOnly && (
-            <span className="flex items-center gap-2">
-              <button disabled className={secondary}>
-                Write draft
-              </button>
-              <span className="text-xs text-zinc-600">Drafting isn’t built yet.</span>
-            </span>
+            <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={primary} />
           )}
         </div>
       )}

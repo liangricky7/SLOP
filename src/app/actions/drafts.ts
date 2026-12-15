@@ -6,6 +6,9 @@ import { db } from '@/db';
 import { CONFIDENCE, emails, leads } from '@/db/schema';
 import { currentSeason, seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
+import { draft } from '@/pipeline/draft';
+import { hunt } from '@/pipeline/hunt';
+import { huntLater } from '../hunt-later';
 import type { Result } from './companies';
 
 // Every write here is conditional on the state the member saw. Zero rows = someone got there first: say so, never overwrite.
@@ -30,14 +33,15 @@ export async function takeOver(leadId: string, seenOwner: string | null): Promis
         notInArray(leads.id, db.select({ id: emails.leadId }).from(emails).where(and(eq(emails.status, 'approved'), isNotNull(emails.copiedAt)))),
       ),
     )
-    .returning({ id: leads.id });
+    .returning({ hunted: leads.huntedAt });
   if (!rows.length) {
     const [copied] = await db.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), eq(emails.status, 'approved'), isNotNull(emails.copiedAt)));
     if (copied) return { ok: false, message: `${seenOwner ?? 'Someone'} copied a draft and hasn't marked it sent. Ask them to resolve it first.` };
     const [now] = await db.select({ owner: leads.ownerEmail, status: leads.status }).from(leads).where(eq(leads.id, leadId));
     return { ok: false, message: now?.status !== 'accepted' ? 'This lead is no longer accepted.' : `Already taken by ${now.owner ?? 'nobody'}. Refresh to see it.` };
   }
-  return done(seenOwner ? `Took over from ${seenOwner}. It's yours now.` : "It's yours now.");
+  if (!rows[0].hunted) huntLater(leadId); // how imported leads, which skip Curate, get hunted
+  return done(`${seenOwner ? `Took over from ${seenOwner}. It's yours now.` : "It's yours now."}${rows[0].hunted ? '' : ' Looking for a contact on their site.'}`);
 }
 
 /** Send an accepted lead to the graveyard. Only its owner, or anyone while it's unowned. */
@@ -152,4 +156,22 @@ export async function markReplied(leadId: string): Promise<Result> {
     .where(and(eq(emails.leadId, leadId), eq(emails.status, 'sent'), eq(emails.season, currentSeason()), mine(me.email)))
     .returning({ id: emails.id });
   return rows.length ? done('Marked replied.') : { ok: false, message: 'Nothing to mark: no sent email this season, or the lead isn’t yours.' };
+}
+
+/** Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it). Owner only. */
+export async function findContact(leadId: string): Promise<Result> {
+  const me = await guard();
+  const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
+  if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
+  const r = await hunt(leadId);
+  revalidatePath('/', 'layout');
+  return r;
+}
+
+/** Draft this lead (one model call for the template choice and hook). The draft stage enforces every refusal. */
+export async function writeDraft(leadId: string): Promise<Result> {
+  const me = await guard();
+  const r = await draft(leadId, me);
+  if (r.ok) revalidatePath('/', 'layout');
+  return r;
 }
