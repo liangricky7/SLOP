@@ -4,9 +4,8 @@ import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
-import { guard } from '../guard';
 import type { Result } from './companies';
-import { UNDO_WINDOW } from './drafts';
+import { guard, UNDO_WINDOW } from '../guard';
 
 export type Decision = 'accept' | 'fsae' | 'reject';
 
