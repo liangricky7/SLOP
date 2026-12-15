@@ -8,7 +8,9 @@
     "start": "next start -H localhost",
     "typecheck": "tsc",
     "test": "DATABASE_URL=postgres://unused@127.0.0.1:1/unused tsx --test \"src/**/*.test.ts\"",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "discover": "tsx --env-file=.env.local src/pipeline/discover.ts",
+    "preview": "tsx --env-file=.env.local src/pipeline/preview.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.21.0",

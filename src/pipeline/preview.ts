@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
-import { ask, quoted, type Ask } from '@/lib/anthropic';
+import { ask, nullable, supported, type Ask } from '@/lib/anthropic';
 import { boot } from '@/lib/key-prompt';
 import { cheap, pickEmail, type Renderer } from '@/lib/render';
 
@@ -22,7 +22,7 @@ Never add facts that are not in the text.`;
 
 const SCHEMA = {
   type: 'object',
-  properties: { category: { type: 'string' }, relevance: { type: 'number' }, why: { type: 'string' }, evidence: { anyOf: [{ type: 'string' }, { type: 'null' }] } },
+  properties: { category: { type: 'string' }, relevance: { type: 'number' }, why: { type: 'string' }, evidence: nullable },
   required: ['category', 'relevance', 'why', 'evidence'],
   additionalProperties: false,
 };
@@ -42,7 +42,7 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'proven
     schema: SCHEMA,
   });
   // Provenance: the reason must quote what was retrieved, or it's replaced with a true, generic one.
-  const why = quoted(a.evidence, `${record} ${text}`) ? a.why.trim() : `Matched the “${lead.provenance.bucket ?? 'discovery'}” search; nothing specific to quote.`;
+  const why = supported(a.why, a.evidence, `${record} ${text}`, lead.companyName) ? a.why.trim() : `Matched the “${lead.provenance.bucket ?? 'discovery'}” search; nothing specific to quote.`;
   return {
     relevance: Math.round(Math.min(1, Math.max(0, Number(a.relevance) || 0)) * 100) / 100,
     whyRelevant: why,
