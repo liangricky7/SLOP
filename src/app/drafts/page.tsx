@@ -7,8 +7,9 @@ import { undoDecision } from '../actions/curate';
 import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn, type History } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, gold, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, who } from '../ui';
-import { Act, ContactForm, DraftEditor, LeadPending, PinLead, RejectLead } from './controls';
+import { CONTACT_CLASS, CONTACT_LABEL, gold, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, UNDO_MS, who } from '../ui';
+import { LinkPending } from '../nav-link';
+import { Act, ContactForm, DraftEditor, PinLead, RejectLead } from './controls';
 
 type Params = Record<string, string | string[] | undefined>;
 type Lead = typeof leads.$inferSelect;
@@ -85,8 +86,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   };
   const staged = visible.map((l) => ({ ...l, stage: stage(l) }));
   // Default to the top of the list as shown: the group that needs you first.
-  const order = GROUPS.map(([k]) => k as Stage);
-  const first = [...staged].sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage))[0];
+  const first = GROUPS.map(([k]) => staged.find((l) => l.stage === k)).find(Boolean);
   const sel = staged.find((l) => l.id === get('lead')) ?? first;
   const link = (q: Record<string, string>) => `/drafts?${new URLSearchParams({ ...(view && { view }), ...q })}`;
   const undoId = get('undo');
@@ -138,7 +138,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
                 >
                   <span className="flex items-center justify-between gap-2 font-semibold">
                     {l.companyName}
-                    <LeadPending />
+                    <LinkPending />
                   </span>
                   <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-muted">
                     <span>{l.stage === 'done' ? blocked(l.id)?.[0] : NEXT[l.stage]}</span>
@@ -161,7 +161,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
         {sel && (
           <>
             <PinLead id={sel.id} />
-            <Detail lead={sel} me={me.email} h={h} draft={draftOf.get(sel.id)} sent={sent} blockedWhy={blocked(sel.id)?.[1] ?? null} view={view} />
+            <Detail lead={sel} season={season} me={me.email} h={h} draft={draftOf.get(sel.id)} sent={sent} blockedWhy={blocked(sel.id)?.[1] ?? null} view={view} />
           </>
         )}
       </main>
@@ -169,14 +169,14 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   );
 }
 
-function Detail({ lead: l, me, h, draft, sent, blockedWhy, view }: { lead: Lead; me: string; h: History; draft?: Email; sent?: Email; blockedWhy: string | null; view: string }) {
+function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lead: Lead; season: string; me: string; h: History; draft?: Email; sent?: Email; blockedWhy: string | null; view: string }) {
   const mine = l.ownerEmail === me;
   const badge = BADGE[l.contactConfidence ?? 'unknown'];
   const formOnly = /contact form/i.test(l.contactMethod ?? '');
-  const season = currentSeason();
-  const canReply = mine && latestContact(h, l.id) === 'contacted';
+  const emailed = latestContact(h, l.id) === 'contacted'; // sent, no reply yet: Mark replied applies
+  const claim = (className?: string) => <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} className={className} />;
   // Your own accept, still in the 10-minute window, nothing drafted: it can go back to Review.
-  const undoAccept = mine && !draft && l.acceptedBy === me && !!l.acceptedAt && Date.now() - l.acceptedAt.getTime() < 10 * 60_000;
+  const undoAccept = mine && !draft && l.acceptedBy === me && !!l.acceptedAt && Date.now() - l.acceptedAt.getTime() < UNDO_MS;
   const editable = draft?.subject != null && draft.body != null && (draft.status === 'drafted' || draft.status === 'approved');
 
   // The outreach track. Only the first unfinished step is "now"; a closed lead shows its reason instead.
@@ -201,18 +201,24 @@ function Detail({ lead: l, me, h, draft, sent, blockedWhy, view }: { lead: Lead;
             <span>{l.knowsFsae ? 'Knows FSAE: the email skips the explainer' : 'New to FSAE: the email explains it'}</span>
           </p>
         </div>
-        <span className="ml-auto flex flex-wrap items-center gap-2">
-          {undoAccept && <Act run={undoDecision.bind(null, l.id, 'accept')} label="Undo accept" />}
-        </span>
+        {undoAccept && (
+          <span className="ml-auto">
+            <Act run={undoDecision.bind(null, l.id, 'accept')} label="Undo accept" />
+          </span>
+        )}
       </header>
 
       {blockedWhy && !editable ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white px-4 py-3.5">
           <span className="font-semibold">Closed for {season}.</span>
           <span className="text-muted">{blockedWhy}</span>
-          {canReply && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
-          {!mine && latestContact(h, l.id) === 'contacted' && <span className="text-[13px] text-muted">Claim it to mark a reply.</span>}
-          {!mine && latestContact(h, l.id) === 'contacted' && <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} />}
+          {mine && emailed && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
+          {!mine && emailed && (
+            <>
+              <span className="text-[13px] text-muted">Claim it to mark a reply.</span>
+              {claim()}
+            </>
+          )}
         </div>
       ) : (
         <ol aria-label="Outreach steps" className="grid grid-cols-6 overflow-hidden rounded-lg border border-line bg-white">
@@ -233,13 +239,13 @@ function Detail({ lead: l, me, h, draft, sent, blockedWhy, view }: { lead: Lead;
       )}
 
       {/* The step's action, for the steps the editor below doesn't own. */}
-      {!blockedWhy && !mine && (
+      {!mine && (!blockedWhy || editable) && (
         <Next text={l.ownerEmail ? `${who(l.ownerEmail, me)} owns this lead. Only the owner writes and sends its email, so two people never email the same company.` : 'Nobody owns this yet. Claim it to find a contact and write the email; it becomes yours alone.'}>
-          <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} className={gold} />
+          {claim(gold)}
         </Next>
       )}
-      {!blockedWhy && mine && !draft && l.contactEmail && (
-        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
+      {!blockedWhy && mine && !draft && (
+        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `${l.contactEmail ? '' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
           {!formOnly && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
         </Next>
       )}
@@ -300,7 +306,6 @@ function Detail({ lead: l, me, h, draft, sent, blockedWhy, view }: { lead: Lead;
           <p className="mt-2 max-w-[72ch] whitespace-pre-wrap text-ink/85">{sent.body}</p>
         </details>
       )}
-
 
       <table className="w-auto self-start border-separate border-spacing-0 overflow-hidden rounded-lg border border-line bg-white text-[14px]">
         <caption className="mb-1.5 text-left text-[13px] font-semibold text-muted">History by season</caption>

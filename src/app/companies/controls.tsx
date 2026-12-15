@@ -6,7 +6,7 @@ import { setSponsor } from '../actions/companies';
 import { attempt, SPONSOR_LABEL, type Sponsor } from '../ui';
 
 // The select wears its value, so a sponsor reads as a sponsor, not a form field.
-const TONE: Record<string, string> = { sponsor: 'border-[#d9b200] bg-gold font-bold', in_talks: 'border-tiger font-semibold text-tiger', declined: 'border-red-800 font-semibold text-red-800', prospect: 'border-line text-muted' };
+const TONE: Record<Sponsor, string> = { sponsor: 'border-[#d9b200] bg-gold font-bold', in_talks: 'border-tiger font-semibold text-tiger', declined: 'border-red-800 font-semibold text-red-800', prospect: 'border-line text-muted' };
 
 let refocus = ''; // the field that changed: the form remounts with the new URL, and focus goes back to it
 
@@ -53,7 +53,7 @@ export function SponsorSelect({ leadId, season, value, label }: { leadId: string
             setR(res);
           });
         }}
-        className={`h-8 rounded-md border bg-white px-1.5 text-[13px] hover:brightness-95 ${TONE[shown]}`}
+        className={`h-8 rounded-md border bg-white px-1.5 text-[13px] hover:brightness-95 ${TONE[shown as Sponsor]}`}
       >
         {(Object.keys(SPONSOR_LABEL) as Sponsor[]).map((k) => (
           <option key={k} value={k}>

@@ -1,6 +1,5 @@
 'use client';
 
-import { useLinkStatus } from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition } from 'react';
 import type { Result } from '../actions/companies';
@@ -26,19 +25,13 @@ function Busy({ on, children }: { on: boolean; children: React.ReactNode }) {
   );
 }
 
-/** Inside a lead link: a dot while that lead loads. Its data-pending also fades the old lead (see the page). */
-export function LeadPending() {
-  const { pending } = useLinkStatus();
-  return pending ? <span data-pending role="status" aria-label="Loading" className="size-2 shrink-0 animate-pulse rounded-full bg-tiger" /> : null;
-}
-
 /** Put the shown lead in the URL, so it stays selected when an action moves it to another group. */
 export function PinLead({ id }: { id: string }) {
   useEffect(() => {
     const u = new URL(location.href);
     if (u.searchParams.get('lead') === id) return;
     u.searchParams.set('lead', id);
-    history.replaceState(history.state, '', u);
+    history.replaceState(null, '', u); // null, not history.state: Next's marker in it would skip the router sync
   }, [id]);
   return null;
 }
@@ -170,7 +163,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
           </button>
         )}
         <button disabled={pending || draft.status !== 'drafted'} {...step('approve', state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
-          <Busy on={pending && doing === 'approve'}>{draft.status === 'approved' ? 'Approved ✓' : 'Approve draft'}</Busy>
+          <Busy on={pending && doing === 'approve'}>Approve draft</Busy>
         </button>
         <button
           disabled={pending || draft.status !== 'approved' || dirty}
@@ -190,7 +183,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
             })
           }
         >
-          <Busy on={pending && doing === 'copy'}>{draft.copied ? 'Copy email again' : 'Copy email'}</Busy>
+          <Busy on={pending && doing === 'copy'}>Copy email</Busy>
         </button>
         <button disabled={pending || !draft.copied || dirty} {...step('sent', state === 'copied')} onClick={() => run('sent', () => markSent(draft.id))}>
           <Busy on={pending && doing === 'sent'}>Mark sent</Busy>

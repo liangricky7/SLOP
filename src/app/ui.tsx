@@ -19,6 +19,9 @@ export const SPONSOR_CLASS: Record<Sponsor, string> = {
   prospect: 'text-muted',
 };
 
+/** How long the decider can undo a Curate decision or a reject (matches UNDO_WINDOW on the server). */
+export const UNDO_MS = 10 * 60_000;
+
 /** Who someone is, in a list: "You", or the name part of their address. */
 export const who = (email: string | null, me: string) => (!email ? 'Nobody' : email === me ? 'You' : email.split('@')[0]);
 
@@ -31,7 +34,6 @@ export const secondary = `${btn} border border-line bg-white text-ink`;
 export const danger = `${btn} border border-line bg-white text-red-800`;
 /** The one button that is the next step. */
 export const gold = `${btn} border border-[#d9b200] bg-gold text-ink`;
-export const kbd = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-b-2 border-line bg-white px-1 text-[11px] font-semibold text-ink';
 
 /** A server action that throws (server restarted, SLOP locked, offline) becomes a failed result, never a crashed page. */
 export const attempt = <T extends { ok: boolean; message: string }>(p: Promise<T>): Promise<T | { ok: false; message: string }> =>

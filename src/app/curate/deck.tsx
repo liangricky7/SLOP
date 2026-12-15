@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { decide, undoDecision, type Decision } from '../actions/curate';
-import { attempt, danger, kbd, primary, secondary, Site } from '../ui';
+import { attempt, danger, primary, secondary, Site, UNDO_MS } from '../ui';
 
 type Lead = {
   id: string;
@@ -19,7 +19,7 @@ type Lead = {
 type Done = { lead: Lead; idx: number; kind: Decision; at: number };
 
 const VERB: Record<Decision, string> = { accept: 'Accepted', fsae: 'Accepted (knows FSAE)', reject: 'Rejected' };
-const UNDO_MS = 10 * 60_000; // matches UNDO_WINDOW on the server
+const kbd = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-b-2 border-line bg-white px-1 text-[11px] font-semibold text-ink';
 /** Decision buttons: a held Enter or a double-click is still one decision. */
 const once = (fn: () => void) => ({
   onClick: (e: React.MouseEvent) => (e.stopPropagation(), e.detail <= 1 && fn()),
@@ -90,7 +90,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
       arrowdown: () => move(1),
       k: () => move(-1),
       arrowup: () => move(-1),
-      u: () => done[0] && undo(done[0]),
+      u: () => !undoing && done[0] && undo(done[0]),
     };
     const fn = act[e.key.toLowerCase()];
     if (fn) {
@@ -108,7 +108,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
   useEffect(() => {
     const row = document.querySelector<HTMLElement>('[role=listitem][aria-current=true]');
     row?.scrollIntoView({ block: 'nearest' });
-    if (document.activeElement === document.body) row?.querySelector('button')?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) row?.querySelector<HTMLElement>('[data-default]')?.focus({ preventScroll: true }); // Accept, never Reject
   }, [queue, cur]);
 
   const undoable = done.filter((d) => Date.now() - d.at < UNDO_MS);
@@ -181,7 +181,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
                     <button {...once(() => commit('fsae', i))} className={`${secondary} h-8 px-2.5`} title="Accept (F). They already know Formula SAE; the email skips explaining it.">
                       Accept, knows FSAE
                     </button>
-                    <button {...once(() => commit('accept', i))} className={`${primary} h-8 px-2.5`} title="Accept (A).">
+                    <button data-default {...once(() => commit('accept', i))} className={`${primary} h-8 px-2.5`} title="Accept (A).">
                       Accept
                     </button>
                   </span>

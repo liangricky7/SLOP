@@ -219,7 +219,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
               {t} <span aria-hidden className="text-muted">×</span>
             </Link>
           ))}
-          <Link href={`/companies?season=${season}`} className="font-semibold text-tiger hover:underline">
+          <Link href={`/companies?${new URLSearchParams({ season, ...(sort && { sort }), ...(group && { group }) })}`} className="font-semibold text-tiger hover:underline">
             Clear all filters
           </Link>
         </p>

@@ -10,7 +10,7 @@ import { hasKey } from '@/lib/keys';
 import { lock } from './actions/key';
 import { KeyGate } from './key-gate';
 import { NavLink } from './nav-link';
-import { Mark } from './ui';
+import { Mark, primary } from './ui';
 import './globals.css';
 
 const barlow = Barlow({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-barlow' });
@@ -45,7 +45,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
         {signInReady ? (
           <form action={signIn} className="flex flex-col gap-4">
             <p className="text-muted">Your name goes on every lead you claim and every email you approve. Only team members on the allowed list get in.</p>
-            <button className="self-start rounded-md bg-tiger px-3.5 py-2 font-semibold text-white hover:brightness-95">Sign in with Google</button>
+            <button className={`${primary} self-start`}>Sign in with Google</button>
           </form>
         ) : (
           <p className="text-muted">
