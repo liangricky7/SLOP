@@ -87,7 +87,7 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
   if (!(CONFIDENCE as readonly string[]).includes(confidence ?? '')) return { ok: false, message: 'Pick how sure you are.' };
   if (confidence !== 'none' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email ?? '')) return { ok: false, message: 'Enter an email address, or pick "No usable email".' };
   const phone = text('phone');
-  if (phone && !/^[\d\s().+-]{7,}$/.test(phone)) return { ok: false, message: 'Enter the phone number with digits only, or leave it blank.' };
+  if (phone && !(/^[\d\s().+-]+$/.test(phone) && phone.replace(/\D/g, '').length >= 7)) return { ok: false, message: 'Enter the phone number with digits only, or leave it blank.' };
   const formUrl = text('formUrl');
   if (formUrl && !/^https?:\/\/\S+$/i.test(formUrl)) return { ok: false, message: 'The form link must start with http:// or https://.' };
   const formKind = formUrl ? (text('formKind') ?? 'contact') : null;
