@@ -30,3 +30,14 @@ body {
     animation-duration: 0ms !important;
   }
 }
+
+/* Skeleton rows while a search runs: a light band sweeps across. Reduced motion leaves them still. */
+.shimmer {
+  background: var(--color-line) linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent) no-repeat;
+  background-size: 50% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer {
+  from { background-position: -100% 0; }
+  to { background-position: 200% 0; }
+}

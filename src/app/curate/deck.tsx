@@ -102,6 +102,12 @@ export function Deck({ initial }: { initial: Lead[] }) {
       k: () => move(-1),
       arrowup: () => move(-1),
       u: () => !undoing && done[0] && undo(done[0]),
+      o: () => {
+        const l = queue[cur];
+        if (!l) return;
+        if (!l.website) return setToast(`No website found for ${l.name}.`);
+        window.open(/^https?:\/\//i.test(l.website) ? l.website : `https://${l.website}`, '_blank', 'noopener');
+      },
     };
     const fn = act[e.key.toLowerCase()];
     if (fn) {
@@ -141,7 +147,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
 
       {queue.length > 0 && (
         <div role="note" aria-label="Keyboard shortcuts" className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted">
-          {[[['J', 'K'], 'move down / up'], [['A'], 'Accept'], [['F'], 'Accept, knows FSAE'], [['R'], 'Reject'], [['U'], 'Undo last']].map(([ks, l]) => (
+          {[[['J', 'K'], 'move down / up'], [['A'], 'Accept'], [['F'], 'Accept, knows FSAE'], [['R'], 'Reject'], [['O'], 'Open website'], [['U'], 'Undo last']].map(([ks, l]) => (
             <span key={l as string} className="inline-flex items-center gap-1.5">
               {(ks as string[]).map((k) => (
                 <kbd key={k} className={kbd}>

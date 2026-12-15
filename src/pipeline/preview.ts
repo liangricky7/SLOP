@@ -56,11 +56,12 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain
 }
 
 /** Score every discovered lead that has no preview yet. Shared by the terminal script and the Search button. */
-export async function previewNew(log: (line: string) => void = console.log): Promise<string> {
+export async function previewNew(log: (line: string, step?: 'rate') => void = (l) => console.log(l)): Promise<string> {
   const todo = await db.select().from(leads).where(and(eq(leads.status, 'discovered'), isNull(leads.relevance))).orderBy(asc(leads.discoveredAt));
   if (!todo.length) return 'Nothing to preview.';
   let done = 0;
-  for (const lead of todo) {
+  for (const [i, lead] of todo.entries()) {
+    log(`Rating ${i + 1} of ${todo.length}: ${lead.companyName}`, 'rate');
     try {
       const p = await score(lead, { render: cheap, ask });
       // Sole writer of these fields; conditional so a re-run or a decided lead is left alone.

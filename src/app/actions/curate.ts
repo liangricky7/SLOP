@@ -60,24 +60,46 @@ export async function undoDecision(leadId: string, kind: Decision): Promise<Resu
 // globalThis, not a module variable: survives dev hot reloads, like the key.
 const g = globalThis as { slopSearching?: string };
 
+export type SearchStep = 'plan' | 'search' | 'rate';
+/** One update on the search stream: a step change and/or a detail line, then a final `done`. */
+export type SearchEvent = { step?: SearchStep; line: string } | { done: Result };
+
 /**
  * The Search button: discover, then preview what it found, in this server process with the held key.
- * The click waits for it (a minute or two). One search at a time per server: de-dup reads one snapshot,
- * so two at once could insert the same company twice.
+ * Returns at once with a stream of progress events; the work runs behind it (a minute or two) and the
+ * last event is the result. One search at a time per server: de-dup reads one snapshot, so two at once
+ * could insert the same company twice.
  */
-export async function search(count: number): Promise<Result> {
+export async function search(count: number): Promise<ReadableStream<SearchEvent>> {
   const me = await guard();
-  if (g.slopSearching) return { ok: false, message: `${g.slopSearching} is already running a search. Wait for it to finish.` };
-  g.slopSearching = me.email;
-  try {
-    const found = await discover(count);
-    const scored = await previewNew();
-    revalidatePath('/', 'layout');
-    return { ok: found.inserted > 0, message: `${found.summary} ${scored}` };
-  } catch (e) {
-    const why = (e as { status?: number }).status === 401 ? 'the API key was refused. Lock SLOP and enter the key again.' : e instanceof Error ? e.message : 'unknown error.';
-    return { ok: false, message: `Search stopped: ${why} Anything found before that is kept.` };
-  } finally {
-    g.slopSearching = undefined;
-  }
+  return new ReadableStream<SearchEvent>({
+    async start(out) {
+      // The page may close mid-search: the search still finishes, it just stops reporting.
+      const send = (e: SearchEvent) => {
+        try {
+          out.enqueue(e);
+        } catch {}
+      };
+      const log = (line: string, step?: SearchStep) => send({ step, line: line.trim() });
+      let done: Result;
+      if (g.slopSearching) done = { ok: false, message: `${g.slopSearching} is already running a search. Wait for it to finish.` };
+      else {
+        g.slopSearching = me.email;
+        try {
+          const found = await discover(count, log);
+          const scored = await previewNew(log);
+          done = { ok: found.inserted > 0, message: `${found.summary} ${scored}` };
+        } catch (e) {
+          const why = (e as { status?: number }).status === 401 ? 'the API key was refused. Lock SLOP and enter the key again.' : e instanceof Error ? e.message : 'unknown error.';
+          done = { ok: false, message: `Search stopped: ${why} Anything found before that is kept.` };
+        } finally {
+          g.slopSearching = undefined;
+        }
+      }
+      send({ done });
+      try {
+        out.close();
+      } catch {}
+    },
+  });
 }
