@@ -109,4 +109,4 @@ npm run typecheck
 
 Code is layered `src/app → src/pipeline → src/lib → src/db`, and nothing points back up. Pipeline stages are verbs (`discover.ts`, `hunt.ts`), ports in `src/lib` are nouns (`render.ts`, `search.ts`).
 
-Read [`CLAUDE.md`](CLAUDE.md) before any real change: it's the full spec, including the invariants that must not break. [`ROADMAP.md`](ROADMAP.md) is the build plan.
+[`ROADMAP.md`](ROADMAP.md) is the build plan.
