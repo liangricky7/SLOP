@@ -35,3 +35,9 @@ Thumbs.db
 
 # local agent spec, not shared
 CLAUDE.md
+data/backup-*.json
+
+# the sponsorship packet, added in Settings (a large PDF; lives on the server machine)
+context/packet.pdf
+# each member's own copies of prompts and their signature details (Settings)
+context/members/

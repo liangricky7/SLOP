@@ -159,7 +159,7 @@ const hint = (to: { label: string } | null) => ({
 });
 
 /** `closed`: the company sponsors, declined or was emailed this season; the server refuses Approve and Copy, so the buttons say so too. */
-export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: string; label: string } | null; closed: boolean }) {
+export function DraftEditor({ draft, to, closed, packet, signed }: { draft: Draft; to: { url: string; label: string } | null; closed: boolean; packet: boolean; signed: boolean }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();
@@ -187,6 +187,15 @@ export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: st
         Body
         <textarea value={body} readOnly={draft.copied} onChange={(e) => setBody(e.target.value)} rows={14} className={`${field} h-auto resize-y py-2 leading-relaxed read-only:bg-paper`} />
       </label>
+      <p className="-mt-1 text-[13px] text-muted">
+        {signed ? (
+          'Copy email adds your signature and the team logo under the body.'
+        ) : (
+          <>
+            No signature yet. <a href="/settings?tab=signature" className="font-semibold text-tiger hover:underline">Add yours in Settings</a> and Copy email puts it under every email.
+          </>
+        )}
+      </p>
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-line bg-white/95 px-4 py-3 backdrop-blur-sm">
         {dirty && (
           <button disabled={pending} {...step('save', true)} onClick={() => run('save', () => saveDraft(draft.id, subject, body))}>
@@ -206,7 +215,11 @@ export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: st
               const res = await markCopied(draft.id);
               if (!res.ok || !res.text) return res;
               try {
-                await navigator.clipboard.writeText(res.text);
+                // Both kinds: Gmail pastes the formatted one (signature and logo), a web form takes the plain text.
+                // A browser without rich copy still gets the text and signature, without the logo.
+                const rich = 'ClipboardItem' in window && res.html;
+                if (rich) await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([res.html!], { type: 'text/html' }), 'text/plain': new Blob([res.text], { type: 'text/plain' }) })]).catch(() => navigator.clipboard.writeText(res.text!));
+                else await navigator.clipboard.writeText(res.text);
                 return res;
               } catch {
                 return { ok: false, message: 'Copy recorded, but the browser blocked the clipboard. Select the text above and copy it by hand.' };
@@ -216,6 +229,11 @@ export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: st
         >
           <Busy on={pending && doing === 'copy'}>Copy email</Busy>
         </button>
+        {packet && draft.status === 'approved' && (
+          <a href="/packet" download className={secondary} title="The team's sponsorship packet (PDF). Attach it to the email before sending.">
+            Download packet
+          </a>
+        )}
         {to && draft.status === 'approved' && (
           <a href={to.url} target="_blank" rel="noreferrer" className={secondary}>
             Open their {to.label}

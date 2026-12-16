@@ -5,7 +5,7 @@ import { fold } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, field, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, who, type Contact, type Sponsor } from '../ui';
+import { CONTACT_CLASS, CONTACT_LABEL, field, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, tabClass, who, type Contact, type Sponsor } from '../ui';
 import { FilterForm, SponsorSelect } from './controls';
 import { Act } from '../drafts/controls';
 import { unReject } from '../actions/companies';
@@ -137,7 +137,6 @@ export default async function Companies({ searchParams }: { searchParams: Promis
     ) : (
       <span className="text-muted">{c.status === 'accepted' ? 'Unclaimed' : '—'}</span>
     );
-  const tabClass = (on: boolean) => `-mb-px border-b-2 px-1 pb-2 font-semibold ${on ? 'border-tiger text-tiger' : 'border-transparent text-muted hover:text-ink'}`;
   const seg = (on: boolean) => `rounded px-2.5 py-1 ${on ? 'bg-white text-tiger shadow-sm' : 'text-muted hover:text-ink'}`;
 
   return (

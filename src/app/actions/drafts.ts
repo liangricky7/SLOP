@@ -7,6 +7,8 @@ import { CONFIDENCE, emails, FORM_KIND, leads, sponsorships } from '@/db/schema'
 import { currentSeason, seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
+import { logoDataUrl, readProfile } from '../profile';
+import { emailHtml, esc, signatureText } from '../signature';
 import { escalate, hunt } from '@/pipeline/hunt';
 import { huntLater } from '../hunt-later';
 import type { Result } from './companies';
@@ -147,7 +149,7 @@ export async function approveDraft(emailId: string, subject: string, body: strin
 }
 
 /** Records the copy and returns the approved text, so a stale tab can't copy words nobody approved. */
-export async function markCopied(emailId: string): Promise<Result & { text?: string }> {
+export async function markCopied(emailId: string): Promise<Result & { text?: string; html?: string }> {
   const me = await guard();
   const rows = await db.transaction(async (tx) => {
     // Same lead-row lock as takeOver: one of the two waits for the other, then sees its result.
@@ -159,7 +161,16 @@ export async function markCopied(emailId: string): Promise<Result & { text?: str
       .returning({ subject: emails.subject, body: emails.body });
   });
   if (!rows.length) return { ok: false, message: 'Not copied: the draft changed, or the company is closed for this season (sponsor, declined or already emailed).' };
-  return { ...done('Copied. Paste it where it goes (Gmail or their form), send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
+  // The member's signature goes after the body: as plain text for forms, and with the logo for Gmail.
+  const sig = await readProfile(me.email);
+  const { subject, body } = rows[0];
+  const text = `Subject: ${subject}\n\n${body}${sig ? `\n\n${signatureText(sig)}` : ''}`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px">Subject: ${esc(subject!)}</div><br>${emailHtml(body!, sig, await logoDataUrl())}`;
+  return {
+    ...done(sig ? 'Copied with your signature. Paste it where it goes (Gmail or their form), send it there, then mark it sent.' : 'Copied, without a signature: add your details in Settings → My signature. Paste it where it goes, send it, then mark it sent.'),
+    text,
+    html,
+  };
 }
 
 export async function markSent(emailId: string): Promise<Result> {

@@ -25,6 +25,9 @@ export const UNDO_MS = 10 * 60_000;
 /** Who someone is, in a list: "You", or the name part of their address. */
 export const who = (email: string | null, me: string) => (!email ? 'Nobody' : email === me ? 'You' : email.split('@')[0]);
 
+/** An underlined page tab, as on Companies and Settings. */
+export const tabClass = (on: boolean) => `-mb-px border-b-2 px-1 pb-2 font-semibold ${on ? 'border-tiger text-tiger' : 'border-transparent text-muted hover:text-ink'}`;
+
 export const label = 'flex flex-col gap-1 text-[13px] font-semibold text-ink';
 export const field = 'h-9 w-full rounded-md border border-line bg-white px-2.5 text-sm text-ink hover:border-zinc-400';
 const btn =

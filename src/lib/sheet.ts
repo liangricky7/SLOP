@@ -52,11 +52,12 @@ export function meaningOf(status: string | null): { sent: boolean; sponsorship: 
   }
 }
 
-export async function readSheet(path: string = WORKBOOK): Promise<SheetRow[]> {
+/** Read the workbook from disk, or from an uploaded copy's bytes (`name` is then its file name, for messages). */
+export async function readSheet(source: string | ArrayBuffer, name: string): Promise<SheetRow[]> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(path); // into memory only
+  await (typeof source === 'string' ? wb.xlsx.readFile(source) : wb.xlsx.load(source)); // into memory only
   const ws = wb.getWorksheet(SHEET);
-  if (!ws) throw new Error(`No sheet named "${SHEET}" in ${basename(path)}.`);
+  if (!ws) throw new Error(`No sheet named "${SHEET}" in ${name}.`);
 
   const col = {} as Record<keyof typeof HEADERS, number>;
   for (const [field, re] of Object.entries(HEADERS) as [keyof typeof HEADERS, RegExp][]) {
