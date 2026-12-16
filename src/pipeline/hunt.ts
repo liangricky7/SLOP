@@ -145,7 +145,7 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
     .set(written(c))
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), isNull(leads.huntedAt)))
     .returning({ id: leads.id });
-  if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
+  if (!rows.length) return { ok: false, message: 'Discarded: the lead changed while searching (a contact was entered, it was rejected, or the browser search finished first).' };
   const none = c.phone || c.formUrl ? 'No email, but found another way to reach them on their site.' : 'Dead end: no contact on their site.';
   return { ok: true, message: { found: 'Found a contact on their site.', guessed: 'Guessed an address from a name on their site.', none }[c.confidence] };
 }
