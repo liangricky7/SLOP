@@ -3,11 +3,11 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
-import { CONFIDENCE, emails, FORM_KIND, leads } from '@/db/schema';
-import { seasonOf } from '@/db/season';
+import { CONFIDENCE, emails, FORM_KIND, leads, sponsorships } from '@/db/schema';
+import { currentSeason, seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
-import { hunt } from '@/pipeline/hunt';
+import { escalate, hunt } from '@/pipeline/hunt';
 import { huntLater } from '../hunt-later';
 import type { Result } from './companies';
 
@@ -72,7 +72,7 @@ export async function undoReject(leadId: string): Promise<Result> {
   const me = await guard();
   const rows = await db
     .update(leads)
-    .set({ status: 'accepted', rejectedAt: null, rejectedBy: null })
+    .set({ status: 'accepted' }) // rejectedAt/By stay: they keep Undo accept from sending it to Search
     .where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'), eq(leads.rejectedBy, me.email), gt(leads.rejectedAt, UNDO_WINDOW), or(isNotNull(leads.acceptedAt), isNotNull(leads.sheetRow))))
     .returning({ id: leads.id });
   return rows.length ? done('Undone. The lead is back.') : { ok: false, message: 'Can’t undo: the lead changed since.' };
@@ -114,6 +114,15 @@ export async function saveContact(leadId: string, form: FormData): Promise<Resul
 const mine = (email: string) =>
   inArray(emails.leadId, db.select({ id: leads.id }).from(leads).where(and(eq(leads.status, 'accepted'), eq(leads.ownerEmail, email))));
 
+/** Not closed this season: no sponsor or declined row, no email sent. A draft written before such a decision must not go out. */
+const openThisSeason = () => {
+  const season = currentSeason();
+  return and(
+    notInArray(emails.leadId, db.select({ id: sponsorships.leadId }).from(sponsorships).where(and(eq(sponsorships.season, season), inArray(sponsorships.status, ['sponsor', 'declined'])))),
+    notInArray(emails.leadId, db.select({ id: emails.leadId }).from(emails).where(and(eq(emails.season, season), inArray(emails.status, ['sent', 'replied'])))),
+  );
+};
+
 /** Any edit sends an approved draft back to drafted. */
 export async function saveDraft(emailId: string, subject: string, body: string): Promise<Result> {
   const me = await guard();
@@ -132,9 +141,9 @@ export async function approveDraft(emailId: string, subject: string, body: strin
   const rows = await db
     .update(emails)
     .set({ subject, body, status: 'approved', approvedAt: new Date(), approvedBy: me.email })
-    .where(and(eq(emails.id, emailId), eq(emails.status, 'drafted'), mine(me.email)))
+    .where(and(eq(emails.id, emailId), eq(emails.status, 'drafted'), mine(me.email), openThisSeason()))
     .returning({ id: emails.id });
-  return rows.length ? done('Approved. Copy email is unlocked.') : { ok: false, message: 'Not approved: the draft changed or isn’t yours.' };
+  return rows.length ? done('Approved. Copy email is unlocked.') : { ok: false, message: 'Not approved: the draft changed, isn’t yours, or the company is closed for this season (sponsor, declined or already emailed).' };
 }
 
 /** Records the copy and returns the approved text, so a stale tab can't copy words nobody approved. */
@@ -146,11 +155,11 @@ export async function markCopied(emailId: string): Promise<Result & { text?: str
     return tx
       .update(emails)
       .set({ copiedAt: sql`coalesce(${emails.copiedAt}, now())` }) // first copy is the metric; never moved
-      .where(and(eq(emails.id, emailId), eq(emails.status, 'approved'), mine(me.email)))
+      .where(and(eq(emails.id, emailId), eq(emails.status, 'approved'), mine(me.email), openThisSeason()))
       .returning({ subject: emails.subject, body: emails.body });
   });
-  if (!rows.length) return { ok: false, message: 'Copy not recorded: the draft changed.' };
-  return { ...done('Copied. Paste it into Gmail, send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
+  if (!rows.length) return { ok: false, message: 'Not copied: the draft changed, or the company is closed for this season (sponsor, declined or already emailed).' };
+  return { ...done('Copied. Paste it where it goes (Gmail or their form), send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
 }
 
 export async function markSent(emailId: string): Promise<Result> {
@@ -188,12 +197,15 @@ export async function markReplied(leadId: string): Promise<Result> {
 /** Stage errors (bad key, model refusal, missing team.md) say what went wrong instead of "server didn't answer". */
 const said = (e: unknown): Result => ({ ok: false, message: `Failed: ${e instanceof Error ? e.message : String(e)}` });
 
-/** Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it). Owner only. */
-export async function findContact(leadId: string): Promise<Result> {
+/**
+ * Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it).
+ * `inBrowser`: rung 4 for a Dead End, their site rendered in a real browser (counted in escalations). Owner only.
+ */
+export async function findContact(leadId: string, inBrowser = false): Promise<Result> {
   const me = await guard();
   const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
   if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
-  const r = await hunt(leadId).catch(said);
+  const r = await (inBrowser ? escalate : hunt)(leadId).catch(said);
   revalidatePath('/', 'layout');
   return r;
 }

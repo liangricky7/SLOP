@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { supported } from '../lib/anthropic';
-import { compose, fill, parseTemplate } from './draft';
+import { seasonOf } from '../db/season';
+import { compose, fill, parseRenewal, parseTemplate, RENEWAL, standing } from './draft';
 
-const T = parseTemplate(
-  't',
-  `pitch: Parts
+const T_RAW = `pitch: Parts
 when: makes parts
 generic_hook: Generic line for {{company}}.
 <!-- a note the email must never contain -->
@@ -15,7 +14,7 @@ Subject: Hi {{company}}
 
 {{greeting}}
 
-{{hook}}
+{{history}}{{hook}}
 
 {{sender}}
 --- new-to-fsae
@@ -23,10 +22,10 @@ Subject: FSAE explained for {{company}}
 
 {{greeting}}
 
-{{hook}} Formula SAE is a student competition.
+{{history}}{{hook}} Formula SAE is a student competition.
 
-{{sender}}`,
-);
+{{sender}}`;
+const T = parseTemplate('t', T_RAW);
 
 test('compose picks the version by knowsFsae and fills every slot', () => {
   const known = compose(T, { companyName: 'Acme', contactName: 'Jane Doe', knowsFsae: true }, 'You machine titanium.', 'Pat');
@@ -52,6 +51,10 @@ test('honorifics are skipped in the greeting', () => {
 
 test('a leftover slot is refused, never emailed', () => {
   assert.throws(() => fill('Dear {{firstName}}', { company: 'Acme' }), /\{\{firstName\}\}/);
+  for (const typo of ['{{ company }}', '{{company-name}}', '{{constructor}}', '{{toString}}', 'a }} b']) assert.throws(() => fill(typo, { company: 'Acme' }), Error, typo);
+  assert.equal(fill('Hi {{company}}', { company: 'Acme {{x}} $&' }), 'Hi Acme {{x}} $&', 'values are inserted literally');
+  assert.throws(() => parseRenewal('sponsor:\ndeclined: b\nin_talks: c\nreplied: d\ncontacted: e'), /sponsor/, 'a blank key does not take the next line');
+  assert.equal(parseTemplate('w', T_RAW.replace(/\n/g, '\r\n')).versions['knows-fsae'].subject, 'Hi {{company}}', 'Windows line endings');
 });
 
 test('every real template in context/templates parses and fills', async () => {
@@ -79,4 +82,45 @@ test('review swarm: greetings only from one person in First Last order', () => {
   assert.equal(hi('John Smith Jr.'), 'Hi John,');
   assert.equal(hi('Smith, John'), 'Hello Acme team,');
   assert.equal(hi('Mr. and Mrs. Smith'), 'Hello Acme team,');
+});
+
+test('renewals: the latest earlier season picks the line, sponsor status over email', () => {
+  const sent = (season: string, status = 'sent') => ({ status, season });
+  const sp = (season: string, status: string) => ({ status, season });
+  const pick = (e: { status: string; season: string }[], s: { status: string; season: string }[]) => {
+    const r = standing(e, s, '2027-28');
+    return 'refuse' in r ? r.refuse : `${r.renewal}@${r.since}`;
+  };
+  assert.equal(pick([], []), 'null@');
+  assert.equal(pick([sent('2026-27')], [sp('2026-27', 'sponsor')]), 'sponsor@2026-27');
+  assert.equal(pick([sent('2026-27')], [sp('2026-27', 'declined')]), 'declined@2026-27');
+  assert.equal(pick([sent('2026-27')], [sp('2026-27', 'in_talks')]), 'in_talks@2026-27');
+  assert.equal(pick([sent('2026-27', 'replied')], []), 'replied@2026-27');
+  assert.equal(pick([sent('2025-26', 'replied'), sent('2026-27')], [sp('2025-26', 'sponsor')]), 'contacted@2026-27', 'the latest season wins');
+  assert.match(pick([sent('2027-28')], []), /already contacted in 2027-28/);
+  assert.match(pick([], [sp('2027-28', 'declined')]), /declined for 2027-28/);
+  assert.equal(pick([sent('2026-27')], [sp('2026-27', 'sponsor'), sp('2027-28', 'in_talks')]), 'in_talks@2027-28', 'talks this season beat last season');
+});
+
+test('rollover: the same lead is refused on Jul 31 and drafted as a renewal on Aug 1', () => {
+  const sent = [{ status: 'sent', season: '2026-27' }];
+  const sponsors = [{ status: 'sponsor', season: '2026-27' }];
+  const before = standing(sent, sponsors, seasonOf(new Date('2027-07-31T12:00:00Z')));
+  const after = standing(sent, sponsors, seasonOf(new Date('2027-08-01T12:00:00Z')));
+  assert.ok('refuse' in before);
+  assert.deepEqual(after, { renewal: 'sponsor', since: '2026-27' });
+});
+
+test('renewal line lands in front of the hook; a first contact gets none', () => {
+  const lines = parseRenewal(RENEWAL.map((k) => `${k}: ${k} line in {{season}}.`).join('\n'));
+  const line = fill(lines.sponsor, { season: '2026-27', company: 'Acme' });
+  assert.match(compose(T, { companyName: 'Acme', contactName: null, knowsFsae: true }, 'You machine titanium.', 'Pat', line).body, /\n\nsponsor line in 2026-27\. You machine titanium\.\n/);
+  assert.match(compose(T, { companyName: 'Acme', contactName: null, knowsFsae: true }, 'You machine titanium.', 'Pat').body, /\n\nYou machine titanium\.\n/);
+  assert.throws(() => parseRenewal('sponsor: x'), /declined/);
+  assert.throws(() => parseTemplate('x', 'pitch: p\nwhen: w\ngeneric_hook: g\n--- knows-fsae\nSubject: s\n{{hook}}\n--- new-to-fsae\nSubject: s\n{{history}}{{hook}}'), /\{\{history\}\}/);
+});
+
+test('the real renewal file parses and every line fills', async () => {
+  const lines = parseRenewal(await readFile(new URL('../../context/renewal.md', import.meta.url), 'utf8'));
+  for (const k of RENEWAL) fill(lines[k], { season: '2026-27', company: 'Acme' });
 });

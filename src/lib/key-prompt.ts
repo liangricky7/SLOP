@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { setKey } from './keys';
+import { spentToday } from './spend';
 
 /**
  * Read an API key from the terminal with echo suppressed.
@@ -45,10 +46,11 @@ export async function boot(): Promise<void> {
   setKey(await promptForKey());
 }
 
-/** Run a batch stage as a script: key first, then the stage; exit 1 with just the message on failure. */
+/** Run a batch stage as a script: key first, then the stage, then what it spent; exit 1 with just the message on failure. */
 export function run(main: () => Promise<unknown>): void {
   boot()
     .then(main)
+    .then(() => console.log(`Spent ${spentToday()} at list price (before free allowances).`))
     .then(() => process.exit(0))
     .catch((e) => {
       console.error(e instanceof Error ? e.message : e);

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { requireKey } from './keys';
+import { modelCost, spend } from './spend';
 
 /**
  * Build a client from the key held in this process.
@@ -89,6 +90,7 @@ export const ask: Ask = async ({ task, input, schema, maxTokens = 1024 }) => {
     messages: [{ role: 'user', content: input }],
     output_config: { format: { type: 'json_schema', schema } },
   });
+  spend(modelCost(res.usage)); // billed whatever the answer turns out to be
   if (res.stop_reason === 'refusal') throw new Error('The model declined this request.');
   if (res.stop_reason === 'max_tokens') throw new Error('The model ran out of room before finishing its answer.');
   const text = res.content.find((b) => b.type === 'text');

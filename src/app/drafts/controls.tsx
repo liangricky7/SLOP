@@ -36,16 +36,26 @@ export function PinLead({ id }: { id: string }) {
   return null;
 }
 
-/** One button, one server action; says what happened next to it. */
-export function Act({ run, label, className = secondary }: { run: () => Promise<Result>; label: string; className?: string }) {
+/**
+ * A button for one server action; says what happened next to it. `go`: open that page on success, for an action
+ * that removes its own button (the result is visible there). `busy`: what to say while a slow action runs.
+ */
+export function Act({ run, label, className = secondary, go, busy }: { run: () => Promise<Result>; label: string; className?: string; go?: string; busy?: string }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <button type="button" disabled={pending} aria-busy={pending} onClick={() => start(async () => setR(await attempt(run())))} className={className}>
+      <button type="button" disabled={pending} aria-busy={pending} onClick={() =>
+          start(async () => {
+            const res = await attempt(run());
+            if (res.ok && go) router.push(go);
+            else setR(res);
+          })
+        } className={className}>
         <Busy on={pending}>{label}</Busy>
       </button>
-      <Status r={r} />
+      <Status r={pending && busy ? { ok: true, message: busy } : r} />
     </span>
   );
 }
@@ -140,15 +150,16 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
 
 type Draft = { id: string; subject: string; body: string; status: 'drafted' | 'approved'; copied: boolean };
 
-// What to do now, per state. Each step's button is gold only when it's the step.
-const HINT = {
+// What to do now, per state. Each step's button is gold only when it's the step. `to` = their web form, when it goes there instead of Gmail.
+const hint = (to: { label: string } | null) => ({
   drafted: 'Read it, fix anything by hand, then approve it. Copying unlocks once it’s approved.',
-  approved: 'Copy it, paste it into a new Gmail message to the contact, and send it from there.',
-  copied: 'Sent it from Gmail? Mark it sent. Until then it stays under “Did you send these?” and can’t be edited.',
+  approved: to ? `Copy it, open their ${to.label}, paste it in and submit it there.` : 'Copy it, paste it into a new Gmail message to the contact, and send it from there.',
+  copied: `${to ? 'Submitted it in their form' : 'Sent it from Gmail'}? Mark it sent. Until then it stays under “Did you send these?” and can’t be edited.`,
   edited: 'You changed it. Save your edits; an approved draft goes back to needing approval.',
-} as const;
+});
 
-export function DraftEditor({ draft }: { draft: Draft }) {
+/** `closed`: the company sponsors, declined or was emailed this season; the server refuses Approve and Copy, so the buttons say so too. */
+export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: string; label: string } | null; closed: boolean }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();
@@ -166,7 +177,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
     <section aria-label="Draft" className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="font-semibold">Email draft</h3>
-        <span className="text-[14px] text-muted">{HINT[state]}</span>
+        <span className="text-[14px] text-muted">{closed ? 'Closed for this season: delete this draft.' : hint(to)[state]}</span>
       </div>
       <label className={label}>
         Subject
@@ -182,12 +193,12 @@ export function DraftEditor({ draft }: { draft: Draft }) {
             <Busy on={pending && doing === 'save'}>Save edits</Busy>
           </button>
         )}
-        <button disabled={pending || draft.status !== 'drafted'} {...step('approve', state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
+        <button disabled={pending || closed || draft.status !== 'drafted'} {...step('approve', !closed && state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
           <Busy on={pending && doing === 'approve'}>Approve draft</Busy>
         </button>
         <button
-          disabled={pending || draft.status !== 'approved' || dirty}
-          {...step('copy', state === 'approved')}
+          disabled={pending || closed || draft.status !== 'approved' || dirty}
+          {...step('copy', !closed && state === 'approved')}
           onClick={() =>
             run('copy', async () => {
               // Record the copy first: an unrecorded copy is invisible to Take over. Copy the text the
@@ -205,6 +216,11 @@ export function DraftEditor({ draft }: { draft: Draft }) {
         >
           <Busy on={pending && doing === 'copy'}>Copy email</Busy>
         </button>
+        {to && draft.status === 'approved' && (
+          <a href={to.url} target="_blank" rel="noreferrer" className={secondary}>
+            Open their {to.label}
+          </a>
+        )}
         <button disabled={pending || !draft.copied || dirty} {...step('sent', state === 'copied')} onClick={() => run('sent', () => markSent(draft.id))}>
           <Busy on={pending && doing === 'sent'}>Mark sent</Busy>
         </button>

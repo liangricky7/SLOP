@@ -1,9 +1,9 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
-import { bare, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
+import { bare, browser, BrowserMissing, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
 
 export type Contact = {
   name: string | null;
@@ -52,11 +52,17 @@ export async function climb(lead: { website: string | null; previewEmail: string
 
   // 3. Only now (no address anywhere): ask the model to read the pages for a person.
   if (!(await deps.stillAccepted())) return 'stopped';
-  const found = await deps.ask<{ name: string | null; role: string | null; email: string | null }>({
-    task: EXTRACT,
-    input: pages.map((p) => `PAGE ${p.url}\n${p.text.slice(0, 6000)}`).join('\n\n'),
-    schema: PERSON,
-  });
+  const found = await deps
+    .ask<{ name: string | null; role: string | null; email: string | null }>({
+      task: EXTRACT,
+      input: pages.map((p) => `PAGE ${p.url}\n${p.text.slice(0, 6000)}`).join('\n\n'),
+      schema: PERSON,
+    })
+    .catch((e) => {
+      // A failed model call (bad key, overloaded) must not lose a phone or form the code already read.
+      if (done({}).phone || done({}).formUrl) return { name: null, role: null, email: null };
+      throw e;
+    });
   // Provenance: keep only what is actually written on the pages.
   const all = pages.map((p) => p.text).join(' ').toLowerCase();
   // Whole words only: "Ann Lee" is not on a page that says "Joann Leeds".
@@ -105,6 +111,19 @@ export function guessEmail(name: string, domain: string | null): string | null {
   return domain && !SITE_BUILDER.test(domain.split('.').slice(-2).join('.')) && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
 }
 
+/** A hunt's result as lead columns: the one shape both hunt() and escalate() write. */
+const written = (c: Contact) => ({
+  contactName: c.name,
+  contactRole: c.role,
+  contactEmail: c.email,
+  contactConfidence: c.confidence,
+  contactSource: c.source,
+  contactPhone: c.phone,
+  contactFormUrl: c.formUrl,
+  contactFormKind: c.formKind,
+  huntedAt: new Date(),
+});
+
 /**
  * Hunt one accepted lead and write what it found. Re-reads the lead before each
  * expensive step; the final write is conditional, so a manual contact entered
@@ -123,20 +142,48 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
   if (c === 'unreachable') return { ok: false, message: 'Couldn’t read their website just now. Try again later, or enter a contact by hand.' };
   const rows = await db
     .update(leads)
-    .set({
-      contactName: c.name,
-      contactRole: c.role,
-      contactEmail: c.email,
-      contactConfidence: c.confidence,
-      contactSource: c.source,
-      contactPhone: c.phone,
-      contactFormUrl: c.formUrl,
-      contactFormKind: c.formKind,
-      huntedAt: new Date(),
-    })
+    .set(written(c))
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), isNull(leads.huntedAt)))
     .returning({ id: leads.id });
-  if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
+  if (!rows.length) return { ok: false, message: 'Discarded: the lead changed while searching (a contact was entered, it was rejected, or the browser search finished first).' };
   const none = c.phone || c.formUrl ? 'No email, but found another way to reach them on their site.' : 'Dead end: no contact on their site.';
   return { ok: true, message: { found: 'Found a contact on their site.', guessed: 'Guessed an address from a name on their site.', none }[c.confidence] };
+}
+
+/**
+ * Rung 4, manual only: render the site in a real browser and climb rungs 1-3 again on what it shows.
+ * For a lead with no contact and a site of its own: a Dead End the hunt left (not a manual entry), or
+ * one the plain search couldn't open (a site that always times out never becomes a Dead End).
+ * Every finished use counts in `escalations`, found or not; the contact write is conditional on it
+ * still having no contact. A browser that won't start throws before anything is counted.
+ */
+export async function escalate(leadId: string): Promise<{ ok: boolean; message: string }> {
+  const deadEnd = and(
+    eq(leads.id, leadId),
+    eq(leads.status, 'accepted'),
+    isNull(leads.contactEmail),
+    isNull(leads.contactPhone),
+    isNull(leads.contactFormUrl),
+    or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
+  );
+  const [lead] = await db.select({ website: leads.website, huntedAt: leads.huntedAt }).from(leads).where(deadEnd);
+  if (!lead) return { ok: false, message: 'Not run: this lead has a contact now.' };
+  if (!normalizeDomain(lead.website ?? '')) return { ok: false, message: 'Not run: they have no website of their own to open.' };
+  const stillDead = async () => (await db.select({ id: leads.id }).from(leads).where(deadEnd)).length > 0;
+  const count = () => db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(eq(leads.id, leadId));
+  const c = await climb({ website: lead.website, previewEmail: null }, { render: browser, ask, stillAccepted: stillDead }).catch(async (e) => {
+    if (!(e instanceof BrowserMissing)) await count(); // the browser ran; a model error after it still used it
+    throw e;
+  });
+  await count();
+  if (c === 'stopped') return { ok: false, message: 'Stopped: the lead changed meanwhile.' };
+  if (c === 'unreachable') return { ok: false, message: 'The browser couldn’t open their site either. Enter a contact by hand.' };
+  if (!c.email && !c.phone && !c.formUrl && lead.huntedAt) return { ok: true, message: 'Rendered their site in a browser: still nothing to reach them by.' };
+  const rows = await db
+    .update(leads)
+    .set(written(c))
+    .where(deadEnd)
+    .returning({ id: leads.id });
+  if (!rows.length) return { ok: false, message: 'Discarded: the lead changed while the browser ran (a contact was entered, it was rejected, or another search finished first).' };
+  return { ok: true, message: c.email ? 'Found a contact once the page was rendered.' : c.phone || c.formUrl ? 'No email, but found another way to reach them once the page was rendered.' : 'Rendered their site in a browser: nothing to reach them by. It’s a Dead End now.' };
 }
