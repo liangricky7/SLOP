@@ -48,7 +48,7 @@ Fill in `.env.local`:
 
 **The Anthropic key never goes in `.env.local`.** SLOP deletes it from the environment on purpose. You type it into the running app (or the terminal prompt), and it's gone when the process stops.
 
-Create the tables, then turn on Row Level Security for each one in the Supabase dashboard (no policies; the app connects as the owner):
+Create the tables. This also turns on Row Level Security with no policies on each one, so Supabase's public API reads nothing (the app connects as the owner and bypasses it):
 
 ```bash
 npm run db:push
@@ -72,7 +72,11 @@ Open http://localhost:3000, type the Anthropic key, and sign in.
 - `/drafts` — your accepted leads, contacts and drafts.
 - `/companies` — the record, by season. Rejected companies live under All companies.
 
-Batch stages also run from the terminal (each asks for the key):
+Batch stages also run from the terminal (each asks for the key). **Import the workbook first**, before any discovery, so Discover doesn't re-find (and re-pay for) the companies the team already knows. It reads the OneDrive path in `src/lib/sheet.ts` unless you pass one:
+
+```bash
+npm run import-sheet
+```
 
 ```bash
 npm run discover
