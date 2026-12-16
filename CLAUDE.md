@@ -48,7 +48,7 @@ The Next server and tsx scripts are separate processes on one Postgres database 
   1. homepage fetch: `mailto:` links, visible addresses
   2. obvious contact/about/team/sponsorship/giving pages the homepage links to on the same host (link-only; SLOP never probes unlinked paths)
   3. model *extraction* over fetched HTML (name + role + email that are on the page) — **only if rungs 0–2 found no address**; a found address ends the ladder
-  4. Playwright render — **manual only**, a per-lead button on a dead end; each use increments `escalations`
+  4. Playwright render — **manual only**, a per-lead button on a dead end (or a lead whose site the plain search couldn't open); each use increments `escalations`
 
   On every page it reads, hunt also keeps a **phone** and one **web form**, by code only, never the model. A **donation/sponsorship request route** (a request or giving page on their own site, or a known giving portal it links to) beats a same-site **contact form**: it's the route the company asked for. A found address still ends the ladder; channels from the pages read so far are kept with it. Rung 0 fetches nothing, so it finds none.
 

@@ -373,7 +373,7 @@ export default async function Companies({ searchParams }: { searchParams: Promis
                           <td className="border-b border-line px-3 py-1 text-xs">
                             <span className="inline-flex items-center gap-2">
                               <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-muted' : ''}>{PIPELINE[c.status]}</span>
-                              {c.status === 'rejected' && <Act run={unReject.bind(null, c.id)} label="Un-reject" className={`${secondary} h-6 px-2 text-xs`} />}
+                              {c.status === 'rejected' && <Act run={unReject.bind(null, c.id)} go={`/drafts?lead=${c.id}`} label="Un-reject" className={`${secondary} h-6 px-2 text-xs`} />}
                             </span>
                           </td>
                         )}

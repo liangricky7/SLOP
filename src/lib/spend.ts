@@ -7,8 +7,6 @@
 
 // Haiku 5.5 per token (prompts under 100K): cache writes cost 1.25x input, cache reads 0.1x.
 const TOKEN = { input: 0.1e-6, cacheWrite: 0.125e-6, cacheRead: 0.01e-6, output: 0.5e-6 };
-export const PLACES_CALL = 35 / 1000; // Text Search at the Enterprise SKU (the field mask asks for websiteUri)
-export const TAVILY_CREDIT = 0.008; // basic search = 1 credit, pay-as-you-go price
 
 type Usage = { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null };
 export const modelCost = (u: Usage) =>

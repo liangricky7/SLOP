@@ -284,8 +284,9 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         {(l.contactPhone || l.contactFormUrl) && <ReachList r={{ email: null, phone: l.contactPhone, formUrl: l.contactFormUrl, formKind: l.contactFormKind }} />}
         {!l.contactEmail && !l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-muted">SLOP searches the company’s own web pages for an email, phone number or web form when a lead is claimed. It hasn’t run yet.</p>
+            <p className="text-muted">SLOP searches the company’s own web pages for an email, phone number or web form when a lead is claimed. It hasn’t finished, or couldn’t open their site.</p>
             {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} />}
+            {mine && l.domain && <Act run={findContact.bind(null, l.id, true)} label="Search their site in a real browser" />}
           </div>
         )}
         {!reachable(l) && l.huntedAt && (
@@ -309,7 +310,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
 
       {editable &&
         (mine ? (
-          <DraftEditor key={draft.id} to={to} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
+          <DraftEditor key={draft.id} to={to} closed={!!blockedWhy} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
         ) : (
           <p className="text-muted">{who(l.ownerEmail, me)}’s draft. Only the owner edits, approves and sends it.</p>
         ))}

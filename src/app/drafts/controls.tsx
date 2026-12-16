@@ -37,12 +37,20 @@ export function PinLead({ id }: { id: string }) {
 }
 
 /** One button, one server action; says what happened next to it. */
-export function Act({ run, label, className = secondary }: { run: () => Promise<Result>; label: string; className?: string }) {
+/** A button for one server action. `go`: open that page on success, for an action that removes its own button (the result is visible there). */
+export function Act({ run, label, className = secondary, go }: { run: () => Promise<Result>; label: string; className?: string; go?: string }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <button type="button" disabled={pending} aria-busy={pending} onClick={() => start(async () => setR(await attempt(run())))} className={className}>
+      <button type="button" disabled={pending} aria-busy={pending} onClick={() =>
+          start(async () => {
+            const res = await attempt(run());
+            if (res.ok && go) router.push(go);
+            else setR(res);
+          })
+        } className={className}>
         <Busy on={pending}>{label}</Busy>
       </button>
       <Status r={r} />
@@ -148,7 +156,8 @@ const hint = (to: { label: string } | null) => ({
   edited: 'You changed it. Save your edits; an approved draft goes back to needing approval.',
 });
 
-export function DraftEditor({ draft, to }: { draft: Draft; to: { url: string; label: string } | null }) {
+/** `closed`: the company sponsors, declined or was emailed this season; the server refuses Approve and Copy, so the buttons say so too. */
+export function DraftEditor({ draft, to, closed }: { draft: Draft; to: { url: string; label: string } | null; closed: boolean }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();
@@ -166,7 +175,7 @@ export function DraftEditor({ draft, to }: { draft: Draft; to: { url: string; la
     <section aria-label="Draft" className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="font-semibold">Email draft</h3>
-        <span className="text-[14px] text-muted">{hint(to)[state]}</span>
+        <span className="text-[14px] text-muted">{closed ? 'Closed for this season: delete this draft.' : hint(to)[state]}</span>
       </div>
       <label className={label}>
         Subject
@@ -182,12 +191,12 @@ export function DraftEditor({ draft, to }: { draft: Draft; to: { url: string; la
             <Busy on={pending && doing === 'save'}>Save edits</Busy>
           </button>
         )}
-        <button disabled={pending || draft.status !== 'drafted'} {...step('approve', state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
+        <button disabled={pending || closed || draft.status !== 'drafted'} {...step('approve', !closed && state === 'drafted')} onClick={() => run('approve', () => approveDraft(draft.id, subject, body))}>
           <Busy on={pending && doing === 'approve'}>Approve draft</Busy>
         </button>
         <button
-          disabled={pending || draft.status !== 'approved' || dirty}
-          {...step('copy', state === 'approved')}
+          disabled={pending || closed || draft.status !== 'approved' || dirty}
+          {...step('copy', !closed && state === 'approved')}
           onClick={() =>
             run('copy', async () => {
               // Record the copy first: an unrecorded copy is invisible to Take over. Copy the text the

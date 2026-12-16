@@ -137,3 +137,10 @@ test('donation portal: a request page or giving portal beats a contact form, and
   assert.equal(channels([parse('https://acme.com/', '<a href="/sponsors">Our sponsorships of local teams</a>')]).formKind, null, 'a brag page is not a request route');
   assert.equal(channels([parse('https://acme.com/', '<a href="https://www.unitedway.org/donation-request">United Way</a>')]).formKind, null, 'another organisation’s request page is not theirs');
 });
+
+test('a model failure at rung 3 keeps the phone the pages gave; with nothing found it still throws', async () => {
+  const down: Ask = async () => { throw new Error('401'); };
+  const withPhone = await climb({ website: 'https://a.com/', previewEmail: null }, { render: web({ 'https://a.com/': '<a href="tel:2255550100">Call</a>' }).render, ask: down, stillAccepted: yes });
+  assert.equal((withPhone as Contact).phone, '2255550100');
+  await assert.rejects(climb({ website: 'https://a.com/', previewEmail: null }, { render: web({ 'https://a.com/': '<p>Hi</p>' }).render, ask: down, stillAccepted: yes }), /401/);
+});

@@ -6,7 +6,6 @@ import { ask, nullable } from '@/lib/anthropic';
 import { run } from '@/lib/key-prompt';
 import { places, web, type Hit } from '@/lib/search';
 import { excluded } from './exclusions';
-import { spentToday } from '@/lib/spend';
 
 /**
  * Find new companies: the model writes a search plan from team.md, real APIs do
@@ -152,7 +151,6 @@ export async function discover(want: number, log: (line: string, step?: 'plan' |
 async function main() {
   const { summary } = await discover(Number(parseArgs({ options: { count: { type: 'string', default: '20' } } }).values.count));
   console.log(`\n${summary}\nNext: npm run preview`);
-  console.log(`Spent ${spentToday()} at list price (before free allowances).`);
 }
 
 // Run only as a script, not when a test imports nameWebHits.

@@ -3,7 +3,7 @@
  * company; it only writes the queries that go in here (CLAUDE.md invariant 1).
  * Keys come from .env.local (they're not the Anthropic key, which never does).
  */
-import { PLACES_CALL, spend, TAVILY_CREDIT } from './spend';
+import { spend } from './spend';
 
 /** One result exactly as the API returned it; `ref` is the Places id or the result URL. */
 export type Hit = {
@@ -42,7 +42,7 @@ export async function places(query: string): Promise<Hit[]> {
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Google Places said ${res.status} for "${query}".`);
-  spend(PLACES_CALL);
+  spend(0.035); // Places Text Search at the Enterprise SKU (the field mask asks for websiteUri)
   const body = (await res.json()) as {
     places?: { id: string; displayName?: { text: string }; formattedAddress?: string; websiteUri?: string; types?: string[]; businessStatus?: string }[];
   };
@@ -68,7 +68,7 @@ export async function web(query: string): Promise<Hit[]> {
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`Tavily said ${res.status} for "${query}".`);
-  spend(TAVILY_CREDIT);
+  spend(0.008); // Tavily basic search = 1 credit, pay-as-you-go price
   const body = (await res.json()) as { results?: { title: string; url: string; content: string }[] };
   return (body.results ?? []).map((r) => ({
     source: 'web',
