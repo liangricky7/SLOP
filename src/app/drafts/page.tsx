@@ -22,6 +22,7 @@ const GROUPS = [
   ['approval', 'Drafts to approve'],
   ['approved', 'Approved, ready to copy'],
   ['ready', 'Ready for a draft'],
+  ['formlink', 'Needs their form link'],
   ['unhunted', 'Waiting on contact search'],
   ['dead', 'No way to reach them found'],
   ['unowned', 'Unclaimed: claim one to work it'],
@@ -34,6 +35,7 @@ const NEXT: Record<Stage, string> = {
   approval: 'Read the draft and approve it',
   approved: 'Copy it and send it',
   ready: 'Write the email',
+  formlink: 'Enter the link to their contact form',
   unhunted: 'Find a contact',
   dead: 'Enter a contact by hand',
   unowned: 'Claim it to start',
@@ -51,7 +53,9 @@ const latestContact = (h: History, id: string) =>
   [...(h.get(id)?.entries() ?? [])].filter(([, c]) => c.contact !== 'none').sort(([a], [b]) => b.localeCompare(a))[0]?.[1].contact ?? 'none';
 /** Any channel at all: an email, a phone or a web form. Without one a hunted lead is a Dead End. */
 const reachable = (l: Lead) => !!(l.contactEmail || l.contactPhone || l.contactFormUrl);
-const FORM_WORD = { contact: 'contact form', donation: 'sponsorship request page' } as const;
+/** The sheet says they take a contact form and SLOP has no link to it: draft.ts refuses until the owner enters one. */
+const needsFormLink = (l: Lead) => /contact form/i.test(l.contactMethod ?? '') && !l.contactFormUrl;
+const FORM_WORD = { contact: 'contact form', donation: 'donation request page' } as const; // the same words as ReachList
 const SOURCE = { manual: 'Entered by hand', preview: 'Listed on their homepage', hunt: 'Found by contact search' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
@@ -83,6 +87,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     if (d) return d.status === 'drafted' ? 'approval' : d.copiedAt ? 'unresolved' : 'approved';
     if (blocked(l.id)) return 'done';
     if (!l.ownerEmail) return 'unowned';
+    if (needsFormLink(l)) return 'formlink';
     if (reachable(l)) return 'ready';
     return l.huntedAt ? 'dead' : 'unhunted';
   };
@@ -177,7 +182,6 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
   const formOnly = /contact form/i.test(l.contactMethod ?? '');
   // Where the email goes: their form when they asked for one (sheet note or a donation/sponsorship page) or when there's no address.
   const to = l.contactFormUrl && (formOnly || l.contactFormKind === 'donation' || !l.contactEmail) ? { url: l.contactFormUrl, label: FORM_WORD[l.contactFormKind ?? 'contact'] } : null;
-  const needsFormLink = formOnly && !to; // draft.ts refuses these too
   // The same rule the draft stage uses, so the promise here matches the email.
   const past = [...(h.get(l.id)?.entries() ?? [])];
   const st = standing(
@@ -258,8 +262,8 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         </Next>
       )}
       {!blockedWhy && mine && !draft && (
-        <Next text={needsFormLink ? 'The team sheet says they take a contact form, and SLOP has no link to it. Open their site, find the form, and enter its link under the contact below; then you can draft the message for it.' : `${to ? `This one goes into their ${to.label}, not Gmail: you paste it there. ` : l.contactEmail ? '' : l.contactPhone ? 'No email address, only a phone number: call them, or draft now and add an email later. ' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template${renewalFrom ? `, opens with a line about ${renewalFrom},` : ''} and adds a line about them from their website. You edit it before anything goes out.`}>
-          {!needsFormLink && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
+        <Next text={needsFormLink(l) ? 'The team sheet says they take a contact form, and SLOP has no link to it. Open their site, find the form, and enter its link under the contact below; then you can draft the message for it.' : `${to ? `This one goes into their ${to.label}, not Gmail: you paste it there. ` : l.contactEmail ? '' : l.contactPhone ? 'No email address, only a phone number: call them, or draft now and add an email later. ' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template${renewalFrom ? `, opens with a line about ${renewalFrom},` : ''} and adds a line about them from their website. You edit it before anything goes out.`}>
+          {!needsFormLink(l) && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
         </Next>
       )}
 

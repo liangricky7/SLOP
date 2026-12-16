@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
-import { bare, browser, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
+import { bare, browser, BrowserMissing, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
 
 export type Contact = {
   name: string | null;
@@ -164,8 +164,12 @@ export async function escalate(leadId: string): Promise<{ ok: boolean; message: 
   if (!lead) return { ok: false, message: 'Not run: this lead isn’t a Dead End any more.' };
   if (!normalizeDomain(lead.website ?? '')) return { ok: false, message: 'Not run: they have no website of their own to open.' };
   const stillDead = async () => (await db.select({ id: leads.id }).from(leads).where(deadEnd)).length > 0;
-  const c = await climb({ website: lead.website, previewEmail: null }, { render: browser, ask, stillAccepted: stillDead });
-  await db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(eq(leads.id, leadId));
+  const count = () => db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(eq(leads.id, leadId));
+  const c = await climb({ website: lead.website, previewEmail: null }, { render: browser, ask, stillAccepted: stillDead }).catch(async (e) => {
+    if (!(e instanceof BrowserMissing)) await count(); // the browser ran; a model error after it still used it
+    throw e;
+  });
+  await count();
   if (c === 'stopped') return { ok: false, message: 'Stopped: the lead changed meanwhile.' };
   if (c === 'unreachable') return { ok: false, message: 'The browser couldn’t open their site either. Enter a contact by hand.' };
   if (!c.email && !c.phone && !c.formUrl) return { ok: true, message: 'Rendered their site in a browser: still nothing to reach them by.' };

@@ -192,7 +192,7 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - The owner selects leads to draft. Draft view: editable subject/body. **Editing is the main path**: a lead is drafted once, and changes are made by hand in the editor. Regenerating is a deliberate secondary action (it costs a new model call), never the default way to fix a draft.
 - **Approve** is explicit, per draft, never batched. **Copy email is disabled until approved.** Any edit to an approved draft returns it to `drafted`.
 - After copy the owner must resolve: **Mark sent** (sets `sentAt`, `sentBy`, `season`) or defer (stays in the visible Unresolved Queue). Optionally mark `replied` later.
-- A draft goes into their **web form** instead of Gmail when the sheet says `Contact form`, when the form is a donation/sponsorship request page, or when there's no address. The editor says so and offers **Open their contact form / sponsorship request page** beside Copy email; Mark sent then means submitted.
+- A draft goes into their **web form** instead of Gmail when the sheet says `Contact form`, when the form is a donation/sponsorship request page, or when there's no address. The editor says so and offers **Open their contact form / donation request page** beside Copy email; Mark sent then means submitted.
 - A Dead End's **Search their site in a real browser** runs rung 4 (Playwright via the `browser` renderer), owner only, and counts each use in `escalations`.
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
 - Buttons name their effect and keep that name throughout.

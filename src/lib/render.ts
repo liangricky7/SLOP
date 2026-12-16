@@ -67,6 +67,9 @@ export const cheap: Renderer = {
  * Manual only (a member's button on a Dead End), never automatic. Same user agent, rate limit and
  * off-site rule as the cheap one; a blocked or failed page is null, never retried or worked around.
  */
+/** The browser adapter can't start on this machine (Chromium not installed): nothing ran, so nothing is counted. */
+export class BrowserMissing extends Error {}
+
 // ponytail: one browser launch per page (about a second each); keep one open per hunt if this gets used a lot.
 export const browser: Renderer = {
   async render(raw) {
@@ -75,7 +78,7 @@ export const browser: Renderer = {
     await politeWait(site(url.href));
     const { chromium } = await import('playwright'); // loaded only when a member presses the button
     const b = await chromium.launch().catch(() => {
-      throw new Error('The browser for this isn’t installed on the server. Run: npx playwright install chromium');
+      throw new BrowserMissing('The browser for this isn’t installed on the server. Run: npx playwright install chromium');
     });
     try {
       const page = await b.newPage({ userAgent: USER_AGENT });
