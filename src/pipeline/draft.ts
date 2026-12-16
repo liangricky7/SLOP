@@ -8,12 +8,14 @@ import { currentSeason } from '@/db/season';
 import { ask, nullable, readContext, supported } from '@/lib/anthropic';
 import { cheap } from '@/lib/render';
 
+const uncomment = (s: string) => s.replace(/<!--[\s\S]*?-->/g, '');
+
 type Version = 'knows-fsae' | 'new-to-fsae';
 export type Template = { id: string; pitch: string; when: string; genericHook: string; versions: Record<Version, { subject: string; body: string }> };
 
 /** Parse one context/templates/*.md file: `key: value` header lines, then `--- knows-fsae` / `--- new-to-fsae` sections. */
 export function parseTemplate(id: string, raw: string): Template {
-  const text = raw.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const text = uncomment(raw.replace(/\r\n/g, '\n'));
   const [head, ...parts] = text.split(/^--- (knows-fsae|new-to-fsae)\s*$/m);
   const field = (k: string) => head.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim(); // spaces or tabs only: a blank key must not take the next line
   const versions = {} as Template['versions'];
@@ -43,7 +45,7 @@ export type Renewal = (typeof RENEWAL)[number];
 
 /** context/renewal.md: one `state: line` per renewal state, read fresh on each call. */
 export function parseRenewal(raw: string): Record<Renewal, string> {
-  const text = raw.replace(/<!--[\s\S]*?-->/g, '');
+  const text = uncomment(raw);
   const lines = Object.fromEntries(RENEWAL.map((k) => [k, text.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim()]));
   const missing = RENEWAL.filter((k) => !lines[k]);
   if (missing.length) throw new Error(`context/renewal.md needs a line for: ${missing.join(', ')}.`);
@@ -92,12 +94,30 @@ export function compose(
   return { subject: fill(v.subject, slots), body: fill(v.body, { ...slots, hook: hook ?? fill(t.genericHook, slots) }) };
 }
 
-const TASK = (ts: Template[]) => `You help LSU TigerRacing write a sponsorship email to one company. Code writes the email from a template; you only make two choices.
+const TASK = (ts: Template[], writing: string) => `You help LSU TigerRacing write a sponsorship email to one company. Code writes the email from a template; you only make two choices.
 1. "template": which pitch fits this company best. Options:
 ${ts.map((t) => `- "${t.id}": ${t.pitch}. Use when: ${t.when}`).join('\n')}
-2. "hook": one or two sentences to open the email, about this specific company, written to them ("you", "your"). Use ONLY facts stated in the company's website text; never add facts, and never repeat the team's notes (they are private). Do not describe TigerRacing, ask for anything or sign off — the template does that.
+2. "hook": one or two sentences to open the email, about this specific company, written to them ("you", "your"). Use ONLY facts stated in the company's website text; never add facts, and never repeat the team's notes (they are private). Do not describe TigerRacing, ask for anything or sign off. The template does that.
    "evidence": copy, word for word, the shortest passage from the website text that the hook relies on.
-   If the text has no specific, usable fact about the company, set both hook and evidence to null.`;
+   If the text has no specific, usable fact about the company, set both hook and evidence to null.
+
+How the hook should read:
+${writing}`;
+
+/**
+ * Marks of machine-written prose that a hook must not carry (context/writing.md asks the model the same).
+ * A match drops the hook for the template's generic line, like a hook with no fact behind it.
+ */
+const AI_TELLS = [
+  /—|(?<!\d)–|–(?!\d)/, // an en dash between digits is a range (1987–2020), not a tell
+  /!/,
+  /\bnot (just|only)\b/i,
+  /\bI (came across|stumbled|noticed|hope|was (so |really |truly )?impressed)\b/i,
+  /\b(delve|testament|tapestry|pivotal|underscores?|showcas\w*|innovati(ve|on)|cutting-edge|world-class|state-of-the-art|seamless\w*|unparalleled|renowned|unwavering|truly|genuinely|commitment to|dedication to|passion for|at the forefront|(vital|key|crucial) role)\b/i,
+];
+/** The company's own name is never a tell: "Seamless Gutters" must not lose its hook. */
+export const aiTells = (hook: string, companyName = '') =>
+  AI_TELLS.some((re) => re.test(companyName ? hook.split(companyName).join('') : hook));
 
 const ANSWER = (ids: string[]) => ({
   type: 'object',
@@ -141,6 +161,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
   const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md'))[st.renewal], { season: st.since, company: lead.companyName }) : '';
 
   const templates = await loadTemplates();
+  const writing = uncomment(await readContext('writing.md')).trim();
   const page = lead.website ? await cheap.render(lead.website) : null;
   const siteText = page?.text.slice(0, 8000) ?? '';
   const input = [
@@ -153,10 +174,11 @@ export async function draft(leadId: string, me: { email: string; name: string })
   ]
     .filter(Boolean)
     .join('\n\n');
-  const a = await ask<{ template: string; hook: string | null; evidence: string | null }>({ task: TASK(templates), input, schema: ANSWER(templates.map((t) => t.id)) });
+  const a = await ask<{ template: string; hook: string | null; evidence: string | null }>({ task: TASK(templates, writing), input, schema: ANSWER(templates.map((t) => t.id)) });
   const t = templates.find((x) => x.id === a.template) ?? templates[0];
   // Provenance: the hook must quote their own site, and every name or number in it must be there too.
-  const hook = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
+  const sourced = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
+  const hook = sourced && !aiTells(sourced, lead.companyName) ? sourced : null;
   const { subject, body } = compose(t, lead, hook, me.name, history);
 
   // Insert only while the lead is still this member's and accepted, with no open draft, and still draftable this season.
@@ -169,7 +191,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
     return 1;
   });
   if (!rows) return { ok: false, message: 'Not drafted: the lead changed while drafting.' };
-  const how = hook ? 'a hook from their site' : 'its generic opening (no usable fact found)';
+  const how = hook ? 'a hook from their site' : sourced ? 'its generic opening (the hook read as machine-written)' : 'its generic opening (no usable fact found)';
   return { ok: true, message: `Drafted with the “${t.pitch}” template and ${how}${st.renewal ? `, as a follow-up to ${st.since}` : ''}.` };
 }
 
