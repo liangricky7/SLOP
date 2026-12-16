@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { supported } from '../lib/anthropic';
 import { seasonOf } from '../db/season';
-import { compose, fill, parseRenewal, parseTemplate, RENEWAL, standing } from './draft';
+import { aiTells, compose, fill, parseRenewal, parseTemplate, RENEWAL, standing } from './draft';
 
 const T_RAW = `pitch: Parts
 when: makes parts
@@ -34,6 +34,18 @@ test('compose picks the version by knowsFsae and fills every slot', () => {
   assert.equal(fresh.subject, 'FSAE explained for Acme');
   assert.equal(fresh.body, 'Hello Acme team,\n\nGeneric line for Acme. Formula SAE is a student competition.\n\nPat');
   assert.ok(!fresh.body.includes('note'));
+});
+
+test('a hook that reads machine-written is caught; a plain one passes', () => {
+  for (const h of [
+    'Your unwavering commitment to quality is a testament to Louisiana.',
+    'You build trailers — and you build them well.',
+    'Not just a machine shop, you also do CNC design.',
+    'I came across your site and was truly impressed by your work.',
+    'Your innovative approach to welding stands out!',
+  ])
+    assert.ok(aiTells(h), h);
+  for (const h of ['You machine aluminum parts for offshore rigs out of Houma.', 'Your crew has been building custom trailers in Baton Rouge since 1987.']) assert.ok(!aiTells(h), h);
 });
 
 test('a hook survives only when its quote and every name and number in it are on the page', () => {
