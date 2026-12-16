@@ -13,9 +13,9 @@ export type Template = { id: string; pitch: string; when: string; genericHook: s
 
 /** Parse one context/templates/*.md file: `key: value` header lines, then `--- knows-fsae` / `--- new-to-fsae` sections. */
 export function parseTemplate(id: string, raw: string): Template {
-  const text = raw.replace(/<!--[\s\S]*?-->/g, '');
+  const text = raw.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   const [head, ...parts] = text.split(/^--- (knows-fsae|new-to-fsae)\s*$/m);
-  const field = (k: string) => head.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1].trim();
+  const field = (k: string) => head.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim(); // spaces or tabs only: a blank key must not take the next line
   const versions = {} as Template['versions'];
   for (let i = 0; i < parts.length; i += 2) {
     const [first, ...rest] = parts[i + 1].trim().split('\n');
@@ -44,7 +44,7 @@ export type Renewal = (typeof RENEWAL)[number];
 /** context/renewal.md: one `state: line` per renewal state, read fresh on each call. */
 export function parseRenewal(raw: string): Record<Renewal, string> {
   const text = raw.replace(/<!--[\s\S]*?-->/g, '');
-  const lines = Object.fromEntries(RENEWAL.map((k) => [k, text.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1].trim()]));
+  const lines = Object.fromEntries(RENEWAL.map((k) => [k, text.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim()]));
   const missing = RENEWAL.filter((k) => !lines[k]);
   if (missing.length) throw new Error(`context/renewal.md needs a line for: ${missing.join(', ')}.`);
   return lines as Record<Renewal, string>;
@@ -68,12 +68,14 @@ export function standing(sent: Row[], sponsors: Row[], season: string): { refuse
   return { renewal: sp ?? (replied ? 'replied' : 'contacted'), since };
 }
 
-/** Put values into {{slots}}; a slot left over means a typo in the template, which must not reach an email. */
+/**
+ * Put values into {{slots}}. The template is checked, not the result (a company name may contain braces):
+ * an unknown slot, or a near miss like {{ company }}, is a typo that must not reach an email.
+ */
 export function fill(text: string, slots: Record<string, string>): string {
-  const out = text.replace(/\{\{(\w+)\}\}/g, (m, k: string) => slots[k] ?? m);
-  const left = out.match(/\{\{\w+\}\}/);
-  if (left) throw new Error(`A template uses ${left[0]}, which drafting doesn't fill.`);
-  return out;
+  for (const [m, k] of text.matchAll(/\{\{([^{}]*)\}\}/g)) if (!Object.hasOwn(slots, k)) throw new Error(`A template uses ${m}, which drafting doesn't fill.`);
+  if (/\{\{|\}\}/.test(text.replace(/\{\{\w+\}\}/g, ''))) throw new Error('A template has a stray {{ or }}.');
+  return text.replace(/\{\{(\w+)\}\}/g, (_, k: string) => slots[k]);
 }
 
 /** The email, assembled by code. The model only chose the template and (maybe) wrote the hook. */

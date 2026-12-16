@@ -16,7 +16,7 @@ export const modelCost = (u: Usage) =>
 
 // globalThis, like the key: survives dev hot reloads.
 const g = globalThis as { slopSpend?: { day: string; usd: number } };
-const today = () => new Date().toISOString().slice(0, 10); // UTC day
+const today = () => new Date().toLocaleDateString('en-CA'); // the server's own day (YYYY-MM-DD), not UTC's
 
 export function spend(usd: number) {
   if (g.slopSpend?.day !== today()) g.slopSpend = { day: today(), usd: 0 };

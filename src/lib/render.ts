@@ -79,9 +79,13 @@ export const browser: Renderer = {
     });
     try {
       const page = await b.newPage({ userAgent: USER_AGENT });
-      const res = await page.goto(url.href, { waitUntil: 'load', timeout: 20_000 });
-      if (!res?.ok() || site(page.url()) !== site(url.href)) return null;
-      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {}); // late scripts; chat widgets and beacons never go idle
+      const res = await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      if (!res?.ok() || !(res.headers()['content-type'] ?? '').includes('html')) return null;
+      // Let scripts run, capped: a hung image never fires load, and chat widgets never go idle.
+      await page.waitForLoadState('load', { timeout: 5_000 }).catch(() => {});
+      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      // Checked after the wait: a meta-refresh or script redirect to a parked or resold domain is not their page.
+      if (site(page.url()) !== site(url.href)) return null;
       const html = await page.content();
       return html.length > MAX_BYTES ? null : parse(page.url(), html);
     } catch {

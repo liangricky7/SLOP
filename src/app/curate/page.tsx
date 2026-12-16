@@ -29,7 +29,7 @@ export default async function Curate() {
     .orderBy(desc(leads.relevance), leads.companyName);
   // Open question 6: scores bunched in a narrow band make "best first" meaningless; say so instead of pretending.
   const scores = queue.map((l) => l.relevance!);
-  const bunched = scores.length >= 5 && Math.max(...scores) - Math.min(...scores) < 0.1;
+  const bunched = scores.length >= 5 && Math.max(...scores) - Math.min(...scores) <= 0.1 + 1e-9; // float-safe: 0.8 - 0.7 is 0.10000000000000009
   return (
     <Deck
       spent={spentToday()}

@@ -5,9 +5,7 @@ import { supported } from '../lib/anthropic';
 import { seasonOf } from '../db/season';
 import { compose, fill, parseRenewal, parseTemplate, RENEWAL, standing } from './draft';
 
-const T = parseTemplate(
-  't',
-  `pitch: Parts
+const T_RAW = `pitch: Parts
 when: makes parts
 generic_hook: Generic line for {{company}}.
 <!-- a note the email must never contain -->
@@ -26,8 +24,8 @@ Subject: FSAE explained for {{company}}
 
 {{history}}{{hook}} Formula SAE is a student competition.
 
-{{sender}}`,
-);
+{{sender}}`;
+const T = parseTemplate('t', T_RAW);
 
 test('compose picks the version by knowsFsae and fills every slot', () => {
   const known = compose(T, { companyName: 'Acme', contactName: 'Jane Doe', knowsFsae: true }, 'You machine titanium.', 'Pat');
@@ -53,6 +51,10 @@ test('honorifics are skipped in the greeting', () => {
 
 test('a leftover slot is refused, never emailed', () => {
   assert.throws(() => fill('Dear {{firstName}}', { company: 'Acme' }), /\{\{firstName\}\}/);
+  for (const typo of ['{{ company }}', '{{company-name}}', '{{constructor}}', '{{toString}}', 'a }} b']) assert.throws(() => fill(typo, { company: 'Acme' }), Error, typo);
+  assert.equal(fill('Hi {{company}}', { company: 'Acme {{x}} $&' }), 'Hi Acme {{x}} $&', 'values are inserted literally');
+  assert.throws(() => parseRenewal('sponsor:\ndeclined: b\nin_talks: c\nreplied: d\ncontacted: e'), /sponsor/, 'a blank key does not take the next line');
+  assert.equal(parseTemplate('w', T_RAW.replace(/\n/g, '\r\n')).versions['knows-fsae'].subject, 'Hi {{company}}', 'Windows line endings');
 });
 
 test('every real template in context/templates parses and fills', async () => {
