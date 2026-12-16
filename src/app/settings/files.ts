@@ -4,8 +4,8 @@ export const EDITABLE = /^(team\.md|writing\.md|renewal\.md|templates\/[a-z0-9][
 /** Whose copy an edit changes: the member's own, or the team default (everyone without their own copy). */
 export type Scope = 'mine' | 'team';
 
-/** Files with no personal copies: About the team feeds Search and contact finding, which fill the shared lead list. */
-export const TEAM_ONLY = new Set(['team.md']);
+/** The file with no personal copies: About the team feeds Search and contact finding, which fill the shared lead list. */
+export const TEAM_ONLY = 'team.md';
 
 /** What members see instead of file names. Templates are named by their own `pitch:` line. */
 export const FIXED: Record<string, { name: string; hint: string }> = {
@@ -39,10 +39,26 @@ export const SLOTS = [
   ['sender', 'Your name', 'The name of the member sending it'],
 ] as const;
 
+export const SLOT_WORDS = SLOTS.map(([, w]) => w);
+export type SlotWord = (typeof SLOT_WORDS)[number];
+
+type Version = { subject: string; body: string };
+/** A parsed template (src/pipeline/draft.ts parseTemplate) as the form's fields. */
+export const toForm = (t: { pitch: string; when: string; genericHook: string; versions: Record<'knows-fsae' | 'new-to-fsae', Version> }): TemplateFields => {
+  const v = (x: Version) => ({ subject: toWords(x.subject), body: toWords(x.body) });
+  return { pitch: t.pitch, when: t.when, genericHook: toWords(t.genericHook), knows: v(t.versions['knows-fsae']), fresh: v(t.versions['new-to-fsae']) };
+};
+
 export const toWords = (s: string) => SLOTS.reduce((t, [k, w]) => t.replaceAll(`{{${k}}}`, `[${w}]`), s);
 export const toSlots = (s: string) => SLOTS.reduce((t, [k, w]) => t.replaceAll(`[${w}]`, `{{${k}}}`), s);
 
 const one = (s: string) => s.replace(/\s+/g, ' ').trim(); // header fields and subjects are single lines in the file
+
+/** The fields as they come back after a save: single lines collapsed, bodies trimmed. */
+export const tidy = (f: TemplateFields): TemplateFields => {
+  const v = (x: Version) => ({ subject: one(x.subject), body: x.body.trim() });
+  return { pitch: one(f.pitch), when: one(f.when), genericHook: one(f.genericHook), knows: v(f.knows), fresh: v(f.fresh) };
+};
 
 /** The form's fields as a template file, in the format parseTemplate (src/pipeline/draft.ts) reads. */
 export const templateText = (f: TemplateFields) =>

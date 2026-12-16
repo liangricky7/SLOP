@@ -16,6 +16,6 @@ export async function readProfile(email: string): Promise<Profile | null> {
 
 /** The logo as a data URL, so a pasted email carries the image itself. */
 export async function logoDataUrl(): Promise<string> {
-  const png = await readFile(path.join(process.cwd(), 'public', LOGO));
-  return `data:image/png;base64,${png.toString('base64')}`;
+  const png = await readFile(path.join(process.cwd(), 'public', LOGO)).catch(() => null);
+  return png ? `data:image/png;base64,${png.toString('base64')}` : ''; // no logo file: the signature goes without it
 }

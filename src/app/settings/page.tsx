@@ -1,13 +1,13 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Link from 'next/link';
 import { guard } from '../guard';
-import { parseTemplate } from '@/pipeline/draft';
+import { listTemplates, parseTemplate } from '@/pipeline/draft';
 import { memberDir, TEAM_DIR } from '@/lib/anthropic';
-import { EDITABLE, FIXED, TEAM_ONLY, templateFile, templateName, toWords, type Scope, type TemplateFields } from './files';
-import { field, secondary } from '../ui';
+import { EDITABLE, FIXED, TEAM_ONLY, templateFile, templateName, toForm, type Scope, type TemplateFields } from './files';
+import { field, secondary, tabClass } from '../ui';
 import { ContextEditor, PacketDrop, SignatureForm, TemplateForm, UseTeamDefault, WorkbookDrop } from './controls';
-import { packetInfo } from '../packet/file';
+import { PACKET_NAME, packetInfo } from '../packet/file';
 import { readProfile } from '../profile';
 
 type Params = Record<string, string | string[] | undefined>;
@@ -24,7 +24,6 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const p = await searchParams;
   const get = (k: string) => (typeof p[k] === 'string' ? (p[k] as string) : '');
   const tab: Tab = get('tab') in TABS ? (get('tab') as Tab) : 'prompts';
-  const tabClass = (on: boolean) => `-mb-px border-b-2 px-1 pb-2 font-semibold ${on ? 'border-tiger text-tiger' : 'border-transparent text-muted hover:text-ink'}`;
 
   return (
     <main className="flex flex-col gap-5 px-8 py-6">
@@ -48,7 +47,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
 
 async function Packet() {
   const packet = await packetInfo();
-  return <PacketDrop current={packet && { size: `${(packet.bytes / 1e6).toFixed(1)} MB`, updated: packet.updated.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago' }) }} />;
+  return <PacketDrop name={PACKET_NAME} current={packet && { size: `${(packet.bytes / 1e6).toFixed(1)} MB`, updated: packet.updated.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago' }) }} />;
 }
 
 async function Signature({ me }: { me: { email: string; name: string } }) {
@@ -60,7 +59,7 @@ async function Signature({ me }: { me: { email: string; name: string } }) {
 
 async function Prompts({ me, get }: { me: string; get: (k: string) => string }) {
   const read = (dir: string, f: string) => readFile(path.join(dir, f), 'utf8').catch(() => '');
-  const list = async (dir: string) => (await readdir(path.join(dir, 'templates')).catch(() => [])).filter((f) => f.endsWith('.md')).map((f) => `templates/${f}`);
+  const list = async (dir: string) => (await listTemplates(dir)).map((f) => `templates/${f}`);
   const [teamT, mineT] = await Promise.all([list(TEAM_DIR), list(memberDir(me))]);
   const templates = await Promise.all(
     [...new Set([...teamT, ...mineT])].sort().map(async (f) => {
@@ -74,7 +73,7 @@ async function Prompts({ me, get }: { me: string; get: (k: string) => string }) 
   const newName = get('new').trim();
   const asked = newName ? templateFile(newName) : get('file') || 'team.md';
   const file = EDITABLE.test(asked) ? asked : 'team.md';
-  const scope: Scope = TEAM_ONLY.has(file) || get('scope') === 'team' ? 'team' : 'mine';
+  const scope: Scope = file === TEAM_ONLY || get('scope') === 'team' ? 'team' : 'mine';
   const [teamText, mineText] = await Promise.all([read(TEAM_DIR, file), read(memberDir(me), file)]);
   const text = scope === 'team' ? teamText : mineText || teamText;
   const fixed = FIXED[file];
@@ -93,17 +92,18 @@ async function Prompts({ me, get }: { me: string; get: (k: string) => string }) 
     </Link>
   );
 
+  const key = `${file}-${scope}`; // a new file or mode starts a fresh editor; a save keeps it (and its message)
   const editor = fixed ? (
-    <ContextEditor key={`${file}-${scope}-${mineText ? "mine" : "team"}`} file={file} name={fixed.name} hint={fixed.hint} initial={text} isNew={!text} scope={scope} />
+    <ContextEditor key={key} file={file} name={fixed.name} hint={fixed.hint} initial={text} isNew={!text} scope={scope} />
   ) : (
-    <TemplateForm key={`${file}-${scope}-${mineText ? "mine" : "team"}`} file={file} initial={fields(file, text, name)} isNew={!text} scope={scope} />
+    <TemplateForm key={key} file={file} initial={fields(file, text, name)} isNew={!text} scope={scope} />
   );
 
   return (
     <div className="grid grid-cols-[15rem_minmax(0,52rem)] items-start gap-8">
       <nav aria-label="Emails and prompts" className="sticky top-6 flex flex-col gap-0.5">
         <p className="px-2.5 pb-1 text-[13px] font-semibold text-muted">About the team and writing</p>
-        {Object.entries(FIXED).map(([f, { name }]) => item(f, name, TEAM_ONLY.has(f) ? 'Team-wide' : mineFixed.has(f) ? 'Your copy' : ''))}
+        {Object.entries(FIXED).map(([f, { name }]) => item(f, name, f === TEAM_ONLY ? 'Team-wide' : mineFixed.has(f) ? 'Your copy' : ''))}
         <p className="px-2.5 pb-1 pt-5 text-[13px] font-semibold text-muted">Email templates</p>
         {templates.map((t) => item(t.file, t.name, t.badge))}
         <form action="/settings" className="mt-2 flex gap-1.5 px-1">
@@ -120,12 +120,12 @@ async function Prompts({ me, get }: { me: string; get: (k: string) => string }) 
             <div role="alert" className="flex flex-col gap-2 rounded-lg border-2 border-[#d9b200] bg-gold/25 p-4">
               <p className="text-lg font-bold">⚠ You’re editing the team default</p>
               <p className="text-[14px]">
-                {TEAM_ONLY.has(file)
+                {file === TEAM_ONLY
                   ? `${name} is shared by everyone: it steers Search and contact finding for the whole team, so there are no personal copies of it.`
                   : `Every member who hasn’t made their own copy of ${name} uses this one.`}{' '}
                 <strong>Saving changes it for everyone.</strong> Only continue if that’s what you mean to do.
               </p>
-              {!TEAM_ONLY.has(file) && (
+              {file !== TEAM_ONLY && (
                 <Link href={href(file)} className={`${secondary} self-start`}>
                   ← Back to my own copy
                 </Link>
@@ -165,9 +165,7 @@ function fields(file: string, text: string, name: string): TemplateFields {
   const blank = { pitch: name, when: '', genericHook: '', knows: { subject: '', body: '' }, fresh: { subject: '', body: '' } };
   if (!text) return blank;
   try {
-    const t = parseTemplate(file.replace(/^templates\/|\.md$/g, ''), text);
-    const v = (x: { subject: string; body: string }) => ({ subject: toWords(x.subject), body: toWords(x.body) });
-    return { pitch: t.pitch, when: t.when, genericHook: toWords(t.genericHook), knows: v(t.versions['knows-fsae']), fresh: v(t.versions['new-to-fsae']) };
+    return toForm(parseTemplate(file.replace(/^templates\/|\.md$/g, ''), text));
   } catch {
     return blank;
   }

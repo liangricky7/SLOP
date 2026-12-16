@@ -33,10 +33,12 @@ export function parseTemplate(id: string, raw: string): Template {
   return t as Template;
 }
 
+/** The template file names (`local.md`, …) in one context folder: the team's or a member's. */
+export const listTemplates = async (dir: string) => (await readdir(path.join(dir, 'templates')).catch(() => [])).filter((f) => f.endsWith('.md'));
+
 /** Every template, read fresh on each call (like team.md): the team's, plus `member`'s own, theirs winning on the same name. */
 export async function loadTemplates(member?: string): Promise<Template[]> {
-  const list = async (dir: string) => (await readdir(path.join(dir, 'templates')).catch(() => [])).filter((f) => f.endsWith('.md'));
-  const files = [...new Set([...(await list(TEAM_DIR)), ...(member ? await list(memberDir(member)) : [])])].sort();
+  const files = [...new Set([...(await listTemplates(TEAM_DIR)), ...(member ? await listTemplates(memberDir(member)) : [])])].sort();
   if (!files.length) throw new Error('context/templates/ has no templates. Drafting needs at least one.');
   return Promise.all(files.map(async (f) => parseTemplate(f.slice(0, -3), await readContext(`templates/${f}`, member))));
 }

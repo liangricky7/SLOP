@@ -15,7 +15,7 @@ export const TEAM_EMAIL = 'formulalsu@gmail.com';
 /** Served from public/. Copy email inlines it, so the pasted email doesn't point back at this server. */
 export const LOGO = '/signature-logo.png';
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export const signatureText = (p: Profile) =>
   [p.name, `${p.classification} - ${p.major}`, `${p.title} - TigerRacing Formula SAE`, 'Louisiana State University', `${p.lsuEmail} | ${TEAM_EMAIL}`].join('\n');
@@ -25,7 +25,7 @@ export const signatureHtml = (p: Profile, logoSrc: string) =>
   `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.45;color:#222">` +
   `<b>${esc(p.name)}</b><br>${esc(p.classification)} - ${esc(p.major)}<br>${esc(p.title)} - TigerRacing Formula SAE<br>Louisiana State University<br>` +
   `<span style="color:#461D7C">${esc(p.lsuEmail)}</span> | <a href="mailto:${TEAM_EMAIL}" style="color:#1155cc;text-decoration:underline">${TEAM_EMAIL}</a><br>` +
-  `<img src="${esc(logoSrc)}" alt="TigerRacing Formula SAE Electric" width="200" height="51" style="margin-top:8px;display:block">` +
+  (logoSrc ? `<img src="${esc(logoSrc)}" alt="TigerRacing Formula SAE Electric" width="200" height="51" style="margin-top:8px;display:block">` : '') +
   `</div>`;
 
 /** The email body as HTML: paragraphs kept, text escaped, the signature after it. */

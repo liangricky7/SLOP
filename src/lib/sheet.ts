@@ -53,7 +53,7 @@ export function meaningOf(status: string | null): { sent: boolean; sponsorship: 
 }
 
 /** Read the workbook from disk, or from an uploaded copy's bytes (`name` is then its file name, for messages). */
-export async function readSheet(source: string | ArrayBuffer = WORKBOOK, name = typeof source === 'string' ? basename(source) : 'the workbook'): Promise<SheetRow[]> {
+export async function readSheet(source: string | ArrayBuffer, name: string): Promise<SheetRow[]> {
   const wb = new ExcelJS.Workbook();
   await (typeof source === 'string' ? wb.xlsx.readFile(source) : wb.xlsx.load(source)); // into memory only
   const ws = wb.getWorksheet(SHEET);

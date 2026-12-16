@@ -216,9 +216,10 @@ export function DraftEditor({ draft, to, closed, packet, signed }: { draft: Draf
               if (!res.ok || !res.text) return res;
               try {
                 // Both kinds: Gmail pastes the formatted one (signature and logo), a web form takes the plain text.
-                await navigator.clipboard
-                  .write([new ClipboardItem({ 'text/html': new Blob([res.html ?? res.text], { type: 'text/html' }), 'text/plain': new Blob([res.text], { type: 'text/plain' }) })])
-                  .catch(() => navigator.clipboard.writeText(res.text!)); // a browser without rich copy still gets the text and signature, without the logo
+                // A browser without rich copy still gets the text and signature, without the logo.
+                const rich = 'ClipboardItem' in window && res.html;
+                if (rich) await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([res.html!], { type: 'text/html' }), 'text/plain': new Blob([res.text], { type: 'text/plain' }) })]).catch(() => navigator.clipboard.writeText(res.text!));
+                else await navigator.clipboard.writeText(res.text);
                 return res;
               } catch {
                 return { ok: false, message: 'Copy recorded, but the browser blocked the clipboard. Select the text above and copy it by hand.' };

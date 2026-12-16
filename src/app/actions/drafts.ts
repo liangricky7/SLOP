@@ -8,7 +8,7 @@ import { currentSeason, seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
 import { logoDataUrl, readProfile } from '../profile';
-import { emailHtml, signatureText } from '../signature';
+import { emailHtml, esc, signatureText } from '../signature';
 import { escalate, hunt } from '@/pipeline/hunt';
 import { huntLater } from '../hunt-later';
 import type { Result } from './companies';
@@ -165,7 +165,7 @@ export async function markCopied(emailId: string): Promise<Result & { text?: str
   const sig = await readProfile(me.email);
   const { subject, body } = rows[0];
   const text = `Subject: ${subject}\n\n${body}${sig ? `\n\n${signatureText(sig)}` : ''}`;
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px">Subject: ${subject!.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div><br>${emailHtml(body!, sig, await logoDataUrl())}`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px">Subject: ${esc(subject!)}</div><br>${emailHtml(body!, sig, await logoDataUrl())}`;
   return {
     ...done(sig ? 'Copied with your signature. Paste it where it goes (Gmail or their form), send it there, then mark it sent.' : 'Copied, without a signature: add your details in Settings → My signature. Paste it where it goes, send it, then mark it sent.'),
     text,
