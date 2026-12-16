@@ -12,10 +12,10 @@ import { emails, leads, sponsorships } from '@/db/schema';
 import { run } from '@/lib/key-prompt';
 import { meaningOf, readSheet, seasonOfWorkbook, WORKBOOK } from '@/lib/sheet';
 
-async function main() {
-  const path = process.argv[2] ?? WORKBOOK;
-  const season = seasonOfWorkbook(path);
-  const rows = await readSheet(path);
+/** Import one workbook: a path on this machine, or an uploaded copy's bytes plus its file name. Returns the report. */
+export async function importSheet(source: string | ArrayBuffer, name = typeof source === 'string' ? basename(source) : ''): Promise<string> {
+  const season = seasonOfWorkbook(name);
+  const rows = await readSheet(source, name);
   const known: (CompanyIdentity & { id: string })[] = await db.select({ id: leads.id, nameKey: leads.nameKey, domain: leads.domain }).from(leads);
   const storedBefore = known.length;
   const retrievedAt = new Date().toISOString();
@@ -69,7 +69,7 @@ async function main() {
           companyName: row.company,
           website: row.website,
           ...id,
-          provenance: { source: 'sheet', query: null, bucket: null, retrievedAt, ref: `${basename(path)} row ${row.row}` },
+          provenance: { source: 'sheet', query: null, bucket: null, retrievedAt, ref: `${name} row ${row.row}` },
           sheetRow: row.row,
           notes: row.notes,
           sponsorAsk: row.value,
@@ -89,10 +89,12 @@ async function main() {
     if (meaning.sponsorship) r[meaning.sponsorship]++;
   }
 
-  console.log(`${basename(path)} → season ${season}, ${rows.length} rows read`);
-  console.log(`  new leads ${r.leads} · sent history ${r.sent} (${r.sentNoDate} without a date) · sponsors ${r.sponsor} · declined ${r.declined}`);
-  console.log(`  already in the store ${r.alreadyStored} (sheet history added where missing)`);
-  if (r.skipped.length) console.log(`  skipped ${r.skipped.length}:\n    ${r.skipped.join('\n    ')}`);
+  return [
+    `${name} → season ${season}, ${rows.length} rows read`,
+    `  new leads ${r.leads} · sent history ${r.sent} (${r.sentNoDate} without a date) · sponsors ${r.sponsor} · declined ${r.declined}`,
+    `  already in the store ${r.alreadyStored} (sheet history added where missing)`,
+    ...(r.skipped.length ? [`  skipped ${r.skipped.length}:\n    ${r.skipped.join('\n    ')}`] : []),
+  ].join('\n');
 }
 
-run(main);
+if (process.argv[1]?.endsWith('import-sheet.ts')) run(async () => console.log(await importSheet(process.argv[2] ?? WORKBOOK)));

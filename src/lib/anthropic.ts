@@ -25,10 +25,19 @@ export function anthropic(): Anthropic {
  */
 export const MODEL = 'claude-haiku-5-5';
 
-/** Read a hand-written file under context/ on every call (never cached), refusing a missing or empty one. */
-export async function readContext(file: string): Promise<string> {
-  const full = path.join(process.cwd(), 'context', file);
-  const text = await readFile(full, 'utf8').catch(() => '');
+/** The team's copy of every context file. */
+export const TEAM_DIR = path.join(process.cwd(), 'context');
+
+/** One member's own copies, which win over the team's for what that member does (their drafts). Not in git. */
+export const memberDir = (email: string) => path.join(TEAM_DIR, 'members', encodeURIComponent(email.toLowerCase()));
+
+/**
+ * Read a hand-written file under context/ on every call (never cached), refusing a missing or empty one.
+ * With `member`, that member's own copy is read when they have one, else the team's.
+ */
+export async function readContext(file: string, member?: string): Promise<string> {
+  const own = member ? await readFile(path.join(memberDir(member), file), 'utf8').catch(() => '') : '';
+  const text = own.trim() ? own : await readFile(path.join(TEAM_DIR, file), 'utf8').catch(() => '');
   if (!text.trim()) throw new Error(`context/${file} is missing or empty. Every AI stage needs it.`);
   return text;
 }

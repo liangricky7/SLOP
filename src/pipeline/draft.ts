@@ -5,7 +5,7 @@ import { db } from '@/db';
 import { emails, leads, sponsorships } from '@/db/schema';
 import { personName } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
-import { ask, nullable, readContext, supported } from '@/lib/anthropic';
+import { ask, memberDir, nullable, readContext, supported, TEAM_DIR } from '@/lib/anthropic';
 import { cheap } from '@/lib/render';
 
 const uncomment = (s: string) => s.replace(/<!--[\s\S]*?-->/g, '');
@@ -33,11 +33,12 @@ export function parseTemplate(id: string, raw: string): Template {
   return t as Template;
 }
 
-/** Every template, read fresh on each call (like team.md). */
-export async function loadTemplates(): Promise<Template[]> {
-  const files = (await readdir(path.join(process.cwd(), 'context', 'templates')).catch(() => [])).filter((f) => f.endsWith('.md')).sort();
+/** Every template, read fresh on each call (like team.md): the team's, plus `member`'s own, theirs winning on the same name. */
+export async function loadTemplates(member?: string): Promise<Template[]> {
+  const list = async (dir: string) => (await readdir(path.join(dir, 'templates')).catch(() => [])).filter((f) => f.endsWith('.md'));
+  const files = [...new Set([...(await list(TEAM_DIR)), ...(member ? await list(memberDir(member)) : [])])].sort();
   if (!files.length) throw new Error('context/templates/ has no templates. Drafting needs at least one.');
-  return Promise.all(files.map(async (f) => parseTemplate(f.slice(0, -3), await readContext(`templates/${f}`))));
+  return Promise.all(files.map(async (f) => parseTemplate(f.slice(0, -3), await readContext(`templates/${f}`, member))));
 }
 
 export const RENEWAL = ['sponsor', 'declined', 'in_talks', 'replied', 'contacted'] as const;
@@ -158,10 +159,10 @@ export async function draft(leadId: string, me: { email: string; name: string })
   if (past.some(isOpen)) return { ok: false, message: 'It already has a draft. Edit that one, or kill it to start over.' };
   const st = standing(sent(past), sp, season);
   if ('refuse' in st) return { ok: false, message: st.refuse };
-  const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md'))[st.renewal], { season: st.since, company: lead.companyName }) : '';
+  const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md', me.email))[st.renewal], { season: st.since, company: lead.companyName }) : '';
 
-  const templates = await loadTemplates();
-  const writing = uncomment(await readContext('writing.md')).trim();
+  const templates = await loadTemplates(me.email);
+  const writing = uncomment(await readContext('writing.md', me.email)).trim();
   const page = lead.website ? await cheap.render(lead.website) : null;
   const siteText = page?.text.slice(0, 8000) ?? '';
   const input = [

@@ -75,6 +75,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
         </div>
         <p className="px-2.5 pb-1.5 pt-6 text-[13px] font-semibold text-muted">Records</p>
         <NavLink href="/companies" label="Companies" hint="Who was emailed and who sponsors, by season" />
+        <NavLink href="/settings" label="Settings" hint="Your signature and templates, team info, packet" />
         <div className="mt-auto flex flex-col gap-2 border-t border-line px-2.5 pt-3 text-[13px] text-muted">
           <p>
             Signed in as <strong className="font-semibold text-ink">{me.email}</strong>
