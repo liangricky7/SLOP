@@ -56,6 +56,7 @@ const reachable = (l: Lead) => !!(l.contactEmail || l.contactPhone || l.contactF
 /** The sheet says they take a contact form and SLOP has no link to it: draft.ts refuses until the owner enters one. */
 const needsFormLink = (l: Lead) => /contact form/i.test(l.contactMethod ?? '') && !l.contactFormUrl;
 const FORM_WORD = { contact: 'contact form', donation: 'donation request page' } as const; // the same words as ReachList
+const BROWSER_WAIT = 'Opening their site in a real browser. This can take up to a minute; keep this page open.';
 const SOURCE = { manual: 'Entered by hand', preview: 'Listed on their homepage', hunt: 'Found by contact search' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
@@ -84,8 +85,9 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   };
   const stage = (l: Lead): Stage => {
     const d = draftOf.get(l.id);
-    if (d) return d.status === 'drafted' ? 'approval' : d.copiedAt ? 'unresolved' : 'approved';
-    if (blocked(l.id)) return 'done';
+    if (d?.copiedAt) return 'unresolved'; // copied may mean sent: it still needs Mark sent
+    if (blocked(l.id)) return 'done'; // even with a draft: it can't be approved or copied
+    if (d) return d.status === 'drafted' ? 'approval' : 'approved';
     if (!l.ownerEmail) return 'unowned';
     if (needsFormLink(l)) return 'formlink';
     if (reachable(l)) return 'ready';
@@ -148,7 +150,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
                     <LinkPending />
                   </span>
                   <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-muted">
-                    <span>{l.stage === 'done' ? blocked(l.id)?.[0] : NEXT[l.stage]}</span>
+                    <span>{l.stage === 'done' ? `${blocked(l.id)?.[0]}${draftOf.has(l.id) ? ': delete its draft' : ''}` : NEXT[l.stage]}</span>
                     {view && l.ownerEmail && <span className="shrink-0">Owner: {who(l.ownerEmail, me.email)}</span>}
                   </span>
                 </Link>
@@ -226,9 +228,9 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
       </header>
 
       {blockedWhy ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white px-4 py-3.5">
+        <div role={editable ? 'alert' : undefined} className={`flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3.5 ${editable ? 'border-red-300 bg-red-50 text-red-900' : 'border-line bg-white'}`}>
           <span className="font-semibold">Closed for {season}.</span>
-          <span className="text-muted">{blockedWhy}{editable ? ' Its draft can’t be approved or copied; delete it.' : ''}</span>
+          <span className={editable ? '' : 'text-muted'}>{blockedWhy}{editable ? ' Its draft can’t be approved or copied; delete it.' : ''}</span>
           {mine && emailed && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
           {!mine && emailed && (
             <>
@@ -285,14 +287,14 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         {!l.contactEmail && !l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-muted">SLOP searches the company’s own web pages for an email, phone number or web form when a lead is claimed. It hasn’t finished, or couldn’t open their site.</p>
-            {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} />}
-            {mine && l.domain && <Act run={findContact.bind(null, l.id, true)} label="Search their site in a real browser" />}
+            {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} busy="Searching their site…" />}
+            {mine && l.domain && <Act run={findContact.bind(null, l.id, true)} label="Search their site in a real browser" busy={BROWSER_WAIT} />}
           </div>
         )}
         {!reachable(l) && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-muted">The contact search found no address on their own pages. If you find one elsewhere (LinkedIn, a call, a career fair), enter it below.</p>
-            {mine && l.domain && l.contactSource !== 'manual' && <Act run={findContact.bind(null, l.id, true)} label="Search their site in a real browser" />}
+            {mine && l.domain && l.contactSource !== 'manual' && <Act run={findContact.bind(null, l.id, true)} label="Search their site in a real browser" busy={BROWSER_WAIT} />}
             {l.escalations > 0 && <span className="text-[13px] text-muted">Tried in a browser {l.escalations === 1 ? 'once' : `${l.escalations} times`}.</span>}
           </div>
         )}

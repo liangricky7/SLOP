@@ -36,9 +36,11 @@ export function PinLead({ id }: { id: string }) {
   return null;
 }
 
-/** One button, one server action; says what happened next to it. */
-/** A button for one server action. `go`: open that page on success, for an action that removes its own button (the result is visible there). */
-export function Act({ run, label, className = secondary, go }: { run: () => Promise<Result>; label: string; className?: string; go?: string }) {
+/**
+ * A button for one server action; says what happened next to it. `go`: open that page on success, for an action
+ * that removes its own button (the result is visible there). `busy`: what to say while a slow action runs.
+ */
+export function Act({ run, label, className = secondary, go, busy }: { run: () => Promise<Result>; label: string; className?: string; go?: string; busy?: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [r, setR] = useState<Result | null>(null);
@@ -53,7 +55,7 @@ export function Act({ run, label, className = secondary, go }: { run: () => Prom
         } className={className}>
         <Busy on={pending}>{label}</Busy>
       </button>
-      <Status r={r} />
+      <Status r={pending && busy ? { ok: true, message: busy } : r} />
     </span>
   );
 }
