@@ -77,7 +77,8 @@ export async function readSheet(path: string = WORKBOOK): Promise<SheetRow[]> {
       row,
       company,
       status: text('status'),
-      date: date instanceof Date ? date : null,
+      // ExcelJS gives the sheet's date as UTC midnight, which reads as the day before in Louisiana; noon UTC keeps the day.
+      date: date instanceof Date ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12)) : null,
       // A hyperlinked cell's display text may be "Website"; the link is the real address.
       website: (site && typeof site === 'object' && 'hyperlink' in site ? site.hyperlink : text('website')) || null,
       notes: text('notes'),
