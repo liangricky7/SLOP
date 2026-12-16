@@ -77,8 +77,8 @@ export const leads = pgTable(
     check('leads_preview_basis_chk', sql`preview_basis is null or ${oneOf('preview_basis', PREVIEW_BASIS)}`),
     check('leads_confidence_chk', sql`contact_confidence is null or ${oneOf('contact_confidence', CONFIDENCE)}`),
     check('leads_contact_source_chk', sql`contact_source is null or ${oneOf('contact_source', CONTACT_SOURCE)}`),
-    check('leads_form_kind_chk', sql`(contact_form_url is null and contact_form_kind is null) or (contact_form_url is not null and ${oneOf('contact_form_kind', FORM_KIND)})`),
-    check('leads_preview_form_kind_chk', sql`(preview_form_url is null and preview_form_kind is null) or (preview_form_url is not null and ${oneOf('preview_form_kind', FORM_KIND)})`),
+    check('leads_form_kind_chk', sql`(contact_form_url is null) = (contact_form_kind is null) and (contact_form_kind is null or ${oneOf('contact_form_kind', FORM_KIND)})`),
+    check('leads_preview_form_kind_chk', sql`(preview_form_url is null) = (preview_form_kind is null) and (preview_form_kind is null or ${oneOf('preview_form_kind', FORM_KIND)})`),
     check('leads_relevance_chk', sql`relevance is null or (relevance >= 0 and relevance <= 1)`),
   ],
 ).enableRLS();

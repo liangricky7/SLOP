@@ -174,6 +174,6 @@ export async function escalate(leadId: string): Promise<{ ok: boolean; message: 
     .set(written(c))
     .where(deadEnd)
     .returning({ id: leads.id });
-  if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
+  if (!rows.length) return { ok: false, message: 'Discarded: the lead changed while the browser ran (a contact was entered, it was rejected, or another search finished first).' };
   return { ok: true, message: c.email ? 'Found a contact once the page was rendered.' : 'No email, but found another way to reach them once the page was rendered.' };
 }

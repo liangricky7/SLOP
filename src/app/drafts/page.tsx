@@ -221,10 +221,10 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         )}
       </header>
 
-      {blockedWhy && !editable ? (
+      {blockedWhy ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white px-4 py-3.5">
           <span className="font-semibold">Closed for {season}.</span>
-          <span className="text-muted">{blockedWhy}</span>
+          <span className="text-muted">{blockedWhy}{editable ? ' Its draft can’t be approved or copied; delete it.' : ''}</span>
           {mine && emailed && <Act run={markReplied.bind(null, l.id)} label="Mark replied" />}
           {!mine && emailed && (
             <>

@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { emails, leads, sponsorships } from '@/db/schema';
 import { personName } from '@/db/normalize';
@@ -126,12 +126,17 @@ export async function draft(leadId: string, me: { email: string; name: string })
   // The draft goes into their form, so it needs the form's link (hunt finds it, or the owner enters it).
   if (/contact form/i.test(lead.contactMethod ?? '') && !lead.contactFormUrl)
     return { ok: false, message: 'Not drafted: the team sheet says they take a contact form, and SLOP has no link to it. Enter the form link with the contact.' };
-  const [past, sp] = await Promise.all([
-    db.select({ status: emails.status, season: emails.season }).from(emails).where(eq(emails.leadId, leadId)),
-    db.select({ status: sponsorships.status, season: sponsorships.season }).from(sponsorships).where(eq(sponsorships.leadId, leadId)),
-  ]);
-  if (past.some((e) => e.status === 'drafted' || e.status === 'approved')) return { ok: false, message: 'It already has a draft. Edit that one, or kill it to start over.' };
-  const st = standing(past.filter((e) => e.status === 'sent' || e.status === 'replied'), sp, season);
+  // Its emails and sponsorships, read again inside the final transaction: a decision can land during the model call.
+  const record = (q: Pick<typeof db, 'select'>) =>
+    Promise.all([
+      q.select({ status: emails.status, season: emails.season }).from(emails).where(eq(emails.leadId, leadId)),
+      q.select({ status: sponsorships.status, season: sponsorships.season }).from(sponsorships).where(eq(sponsorships.leadId, leadId)),
+    ]);
+  const isOpen = (e: { status: string }) => e.status === 'drafted' || e.status === 'approved';
+  const sent = (es: { status: string; season: string | null }[]) => es.filter((e) => e.status === 'sent' || e.status === 'replied');
+  const [past, sp] = await record(db);
+  if (past.some(isOpen)) return { ok: false, message: 'It already has a draft. Edit that one, or kill it to start over.' };
+  const st = standing(sent(past), sp, season);
   if ('refuse' in st) return { ok: false, message: st.refuse };
   const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md'))[st.renewal], { season: st.since, company: lead.companyName }) : '';
 
@@ -154,12 +159,12 @@ export async function draft(leadId: string, me: { email: string; name: string })
   const hook = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
   const { subject, body } = compose(t, lead, hook, me.name, history);
 
-  // Insert only while the lead is still this member's and accepted, and nothing else opened a draft meanwhile.
+  // Insert only while the lead is still this member's and accepted, with no open draft, and still draftable this season.
   const rows = await db.transaction(async (tx) => {
     const [still] = await tx.select({ id: leads.id }).from(leads).where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.ownerEmail, me.email))).for('update');
     if (!still) return 0;
-    const open = await tx.select({ id: emails.id }).from(emails).where(and(eq(emails.leadId, leadId), inArray(emails.status, ['drafted', 'approved'])));
-    if (open.length) return 0;
+    const [nowPast, nowSp] = await record(tx);
+    if (nowPast.some(isOpen) || 'refuse' in standing(sent(nowPast), nowSp, season)) return 0;
     await tx.insert(emails).values({ leadId, subject, body, status: 'drafted' });
     return 1;
   });
