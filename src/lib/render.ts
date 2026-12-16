@@ -74,11 +74,14 @@ export const browser: Renderer = {
     if (!url) return null;
     await politeWait(site(url.href));
     const { chromium } = await import('playwright'); // loaded only when a member presses the button
-    const b = await chromium.launch();
+    const b = await chromium.launch().catch(() => {
+      throw new Error('The browser for this isn’t installed on the server. Run: npx playwright install chromium');
+    });
     try {
       const page = await b.newPage({ userAgent: USER_AGENT });
-      const res = await page.goto(url.href, { waitUntil: 'networkidle', timeout: 20_000 });
+      const res = await page.goto(url.href, { waitUntil: 'load', timeout: 20_000 });
       if (!res?.ok() || site(page.url()) !== site(url.href)) return null;
+      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {}); // late scripts; chat widgets and beacons never go idle
       const html = await page.content();
       return html.length > MAX_BYTES ? null : parse(page.url(), html);
     } catch {

@@ -148,7 +148,7 @@ const hint = (to: { label: string } | null) => ({
   edited: 'You changed it. Save your edits; an approved draft goes back to needing approval.',
 });
 
-export function DraftEditor({ draft, to = null }: { draft: Draft; to?: { url: string; label: string } | null }) {
+export function DraftEditor({ draft, to }: { draft: Draft; to: { url: string; label: string } | null }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();

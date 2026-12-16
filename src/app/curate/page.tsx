@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { leads } from '@/db/schema';
-import { dollars, spentToday } from '@/lib/spend';
+import { spentToday } from '@/lib/spend';
 import { guard } from '../guard';
 import { Deck } from './deck';
 
@@ -32,7 +32,7 @@ export default async function Curate() {
   const bunched = scores.length >= 5 && Math.max(...scores) - Math.min(...scores) < 0.1;
   return (
     <Deck
-      spent={dollars(spentToday())}
+      spent={spentToday()}
       bunched={bunched}
       initial={queue.map(({ provenance, relevance, email, phone, formUrl, formKind, ...l }) => ({
         ...l,

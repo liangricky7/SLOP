@@ -54,12 +54,13 @@ type Row = { status: string; season: string | null };
 /**
  * Whether a lead may be drafted in `season`, from its sent emails and sponsorships. Pure, so the
  * rollover test can drive it with two dates. Refuses current-season contact, sponsors and declines;
- * otherwise names the latest earlier season's state, which picks the renewal line (null = first contact).
+ * otherwise names the state that picks the renewal line: talks this season, else the latest earlier season (null = first contact).
  */
 export function standing(sent: Row[], sponsors: Row[], season: string): { refuse: string } | { renewal: Renewal | null; since: string } {
   if (sent.some((e) => e.season === season)) return { refuse: `Not drafted: already contacted in ${season}.` };
   const now = sponsors.find((s) => s.season === season)?.status;
   if (now === 'sponsor' || now === 'declined') return { refuse: `Not drafted: they’re marked ${now === 'sponsor' ? 'a sponsor' : 'declined'} for ${season}.` };
+  if (now === 'in_talks') return { renewal: 'in_talks', since: season };
   const since = [...sent, ...sponsors].map((r) => r.season ?? '').filter((s) => s && s < season).sort().at(-1);
   if (!since) return { renewal: null, since: '' };
   const sp = sponsors.find((s) => s.season === since)?.status as Renewal | undefined;
@@ -122,7 +123,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
   if (lead.ownerEmail !== me.email) return { ok: false, message: 'Not drafted: only the owner drafts. Take it over first.' };
   // The draft goes into their form, so it needs the form's link (hunt finds it, or the owner enters it).
   if (/contact form/i.test(lead.contactMethod ?? '') && !lead.contactFormUrl)
-    return { ok: false, message: 'Not drafted: the team sheet says they take a contact form, and SLOP has no link to it. Search their site, or enter the form link by hand.' };
+    return { ok: false, message: 'Not drafted: the team sheet says they take a contact form, and SLOP has no link to it. Enter the form link with the contact.' };
   const [past, sp] = await Promise.all([
     db.select({ status: emails.status, season: emails.season }).from(emails).where(eq(emails.leadId, leadId)),
     db.select({ status: sponsorships.status, season: sponsorships.season }).from(sponsorships).where(eq(sponsorships.leadId, leadId)),

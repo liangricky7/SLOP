@@ -188,22 +188,15 @@ export async function markReplied(leadId: string): Promise<Result> {
 /** Stage errors (bad key, model refusal, missing team.md) say what went wrong instead of "server didn't answer". */
 const said = (e: unknown): Result => ({ ok: false, message: `Failed: ${e instanceof Error ? e.message : String(e)}` });
 
-/** Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it). Owner only. */
-export async function findContact(leadId: string): Promise<Result> {
+/**
+ * Hunt now and wait for it: for a lead whose automatic hunt never ran (or a server restart dropped it).
+ * `inBrowser`: rung 4 for a Dead End, their site rendered in a real browser (counted in escalations). Owner only.
+ */
+export async function findContact(leadId: string, inBrowser = false): Promise<Result> {
   const me = await guard();
   const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
   if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
-  const r = await hunt(leadId).catch(said);
-  revalidatePath('/', 'layout');
-  return r;
-}
-
-/** Rung 4 for a Dead End: render their site in a real browser and look again. Owner only, counted in escalations. */
-export async function renderInBrowser(leadId: string): Promise<Result> {
-  const me = await guard();
-  const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
-  if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can search this lead. Take it over first.' };
-  const r = await escalate(leadId).catch(said);
+  const r = await (inBrowser ? escalate : hunt)(leadId).catch(said);
   revalidatePath('/', 'layout');
   return r;
 }

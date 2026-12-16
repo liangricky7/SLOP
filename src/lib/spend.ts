@@ -23,5 +23,8 @@ export function spend(usd: number) {
   g.slopSpend.usd += usd;
 }
 
-export const spentToday = () => (g.slopSpend?.day === today() ? g.slopSpend.usd : 0);
-export const dollars = (usd: number) => `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
+/** Today's total so far, as dollars. */
+export function spentToday(): string {
+  const usd = g.slopSpend?.day === today() ? g.slopSpend.usd : 0;
+  return `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
+}

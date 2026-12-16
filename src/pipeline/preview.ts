@@ -4,7 +4,7 @@ import { leads } from '@/db/schema';
 import { ask, nullable, supported, type Ask } from '@/lib/anthropic';
 import { run } from '@/lib/key-prompt';
 import { channels, cheap, pickEmail, type Renderer } from '@/lib/render';
-import { dollars, spentToday } from '@/lib/spend';
+import { spentToday } from '@/lib/spend';
 
 /**
  * Cheap pass over every new lead, one at a time (so team.md's cache entry is reused):
@@ -81,7 +81,7 @@ export async function previewNew(log: (line: string, step?: 'rate') => void = (l
 
 async function main() {
   console.log(`\n${await previewNew()} They're waiting in Search.`);
-  console.log(`Spent ${dollars(spentToday())} at list price (before free allowances).`);
+  console.log(`Spent ${spentToday()} at list price (before free allowances).`);
 }
 
 if (process.argv[1]?.endsWith('preview.ts')) run(main);

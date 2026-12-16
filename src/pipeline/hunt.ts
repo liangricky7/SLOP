@@ -105,6 +105,19 @@ export function guessEmail(name: string, domain: string | null): string | null {
   return domain && !SITE_BUILDER.test(domain.split('.').slice(-2).join('.')) && parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}@${domain}` : null;
 }
 
+/** A hunt's result as lead columns: the one shape both hunt() and escalate() write. */
+const written = (c: Contact) => ({
+  contactName: c.name,
+  contactRole: c.role,
+  contactEmail: c.email,
+  contactConfidence: c.confidence,
+  contactSource: c.source,
+  contactPhone: c.phone,
+  contactFormUrl: c.formUrl,
+  contactFormKind: c.formKind,
+  huntedAt: new Date(),
+});
+
 /**
  * Hunt one accepted lead and write what it found. Re-reads the lead before each
  * expensive step; the final write is conditional, so a manual contact entered
@@ -123,17 +136,7 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
   if (c === 'unreachable') return { ok: false, message: 'Couldn’t read their website just now. Try again later, or enter a contact by hand.' };
   const rows = await db
     .update(leads)
-    .set({
-      contactName: c.name,
-      contactRole: c.role,
-      contactEmail: c.email,
-      contactConfidence: c.confidence,
-      contactSource: c.source,
-      contactPhone: c.phone,
-      contactFormUrl: c.formUrl,
-      contactFormKind: c.formKind,
-      huntedAt: new Date(),
-    })
+    .set(written(c))
     .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), isNull(leads.huntedAt)))
     .returning({ id: leads.id });
   if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
@@ -143,8 +146,9 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
 
 /**
  * Rung 4, manual only: render the site in a real browser and climb rungs 1-3 again on what it shows.
- * Only for a Dead End the hunt left (not one a member entered by hand). Every use counts in
- * `escalations`, found or not. The write is conditional on it still being that Dead End.
+ * Only for a Dead End the hunt left (not one a member entered by hand) with a site of its own.
+ * Every finished use counts in `escalations`, found or not; the contact write is conditional on it
+ * still being that Dead End. A browser that won't start throws before anything is counted.
  */
 export async function escalate(leadId: string): Promise<{ ok: boolean; message: string }> {
   const deadEnd = and(
@@ -156,16 +160,18 @@ export async function escalate(leadId: string): Promise<{ ok: boolean; message: 
     isNull(leads.contactFormUrl),
     or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
   );
-  const [lead] = await db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(deadEnd).returning({ website: leads.website });
+  const [lead] = await db.select({ website: leads.website }).from(leads).where(deadEnd);
   if (!lead) return { ok: false, message: 'Not run: this lead isn’t a Dead End any more.' };
+  if (!normalizeDomain(lead.website ?? '')) return { ok: false, message: 'Not run: they have no website of their own to open.' };
   const stillDead = async () => (await db.select({ id: leads.id }).from(leads).where(deadEnd)).length > 0;
   const c = await climb({ website: lead.website, previewEmail: null }, { render: browser, ask, stillAccepted: stillDead });
+  await db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(eq(leads.id, leadId));
   if (c === 'stopped') return { ok: false, message: 'Stopped: the lead changed meanwhile.' };
   if (c === 'unreachable') return { ok: false, message: 'The browser couldn’t open their site either. Enter a contact by hand.' };
   if (!c.email && !c.phone && !c.formUrl) return { ok: true, message: 'Rendered their site in a browser: still nothing to reach them by.' };
   const rows = await db
     .update(leads)
-    .set({ contactName: c.name, contactRole: c.role, contactEmail: c.email, contactConfidence: c.confidence, contactSource: 'hunt', contactPhone: c.phone, contactFormUrl: c.formUrl, contactFormKind: c.formKind, huntedAt: new Date() })
+    .set(written(c))
     .where(deadEnd)
     .returning({ id: leads.id });
   if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };

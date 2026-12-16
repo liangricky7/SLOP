@@ -97,6 +97,7 @@ test('renewals: the latest earlier season picks the line, sponsor status over em
   assert.equal(pick([sent('2025-26', 'replied'), sent('2026-27')], [sp('2025-26', 'sponsor')]), 'contacted@2026-27', 'the latest season wins');
   assert.match(pick([sent('2027-28')], []), /already contacted in 2027-28/);
   assert.match(pick([], [sp('2027-28', 'declined')]), /declined for 2027-28/);
+  assert.equal(pick([sent('2026-27')], [sp('2026-27', 'sponsor'), sp('2027-28', 'in_talks')]), 'in_talks@2027-28', 'talks this season beat last season');
 });
 
 test('rollover: the same lead is refused on Jul 31 and drafted as a renewal on Aug 1', () => {

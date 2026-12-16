@@ -1,6 +1,6 @@
 'use server';
 
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { emails, leads, SPONSOR_STATUS, sponsorships } from '@/db/schema';
@@ -47,7 +47,7 @@ export async function unReject(leadId: string): Promise<Result> {
   const back = await db.transaction(async (tx) => {
     const [was] = await tx.select({ owner: leads.ownerEmail, hunted: leads.huntedAt }).from(leads).where(and(eq(leads.id, leadId), eq(leads.status, 'rejected'))).for('update');
     if (!was) return null;
-    await tx.update(leads).set({ status: 'accepted', acceptedAt: new Date(), acceptedBy: me.email, ownerEmail: me.email, rejectedAt: null, rejectedBy: null }).where(eq(leads.id, leadId));
+    await tx.update(leads).set({ status: 'accepted', acceptedAt: sql`now()`, acceptedBy: me.email, ownerEmail: me.email }) // rejectedAt/By stay: the record, and what keeps Undo accept from sending it back to Search.where(eq(leads.id, leadId));
     // Someone else's unsent draft is signed and approved by them: it goes, as on Take over.
     if (was.owner !== me.email) await tx.delete(emails).where(and(eq(emails.leadId, leadId), inArray(emails.status, ['drafted', 'approved'])));
     return was;
