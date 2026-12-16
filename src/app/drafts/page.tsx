@@ -6,6 +6,8 @@ import { currentSeason } from '@/db/season';
 import { undoDecision } from '../actions/curate';
 import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
+import { packetInfo } from '../packet/file';
+import { readProfile } from '../profile';
 import { at, loadHistory, seasonsIn, type History } from '../history';
 import { standing } from '@/pipeline/draft';
 import { CONTACT_CLASS, CONTACT_LABEL, gold, ReachList, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, UNDO_MS, who } from '../ui';
@@ -178,7 +180,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
   );
 }
 
-function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lead: Lead; season: string; me: string; h: History; draft?: Email; sent?: Email; blockedWhy: string | null; view: string }) {
+async function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lead: Lead; season: string; me: string; h: History; draft?: Email; sent?: Email; blockedWhy: string | null; view: string }) {
   const mine = l.ownerEmail === me;
   const badge = BADGE[l.contactConfidence ?? 'unknown'];
   const formOnly = /contact form/i.test(l.contactMethod ?? '');
@@ -312,7 +314,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
 
       {editable &&
         (mine ? (
-          <DraftEditor key={draft.id} to={to} closed={!!blockedWhy} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
+          <DraftEditor key={draft.id} to={to} packet={!!(await packetInfo())} signed={!!(await readProfile(me))} closed={!!blockedWhy} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
         ) : (
           <p className="text-muted">{who(l.ownerEmail, me)}’s draft. Only the owner edits, approves and sends it.</p>
         ))}
