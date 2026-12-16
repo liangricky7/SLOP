@@ -148,3 +148,22 @@ export function pickEmail(emails: string[], pageUrl?: string): string | null {
   }
   return null;
 }
+
+// A company's own route for donation or sponsorship asks: a request or giving page on its own site, or a giving portal it links to.
+const DONATION = /(donation|sponsorship|giving|grant)s?[\s_-]*(request|application|form|inquir)|request(ing)?[\s_-]*(for[\s_-]*)?(a[\s_-]*)?(donation|sponsorship)|(community|corporate|charitable)[\s_-]*giving/i;
+const PORTAL = /(^|\.)(benevity\.(org|com)|cybergrants\.com|yourcause\.com|submittable\.com|smapply\.(io|org|ca)|fluxx\.io)$/i;
+
+/**
+ * Phone and form channels written on the pages read so far (all on the company's site).
+ * A donation/sponsorship request link beats a contact form: it's the route they asked for.
+ */
+export function channels(pages: Page[]): { phone: string | null; formUrl: string | null; formKind: 'contact' | 'donation' | null } {
+  const phone = pages.flatMap((p) => p.phones)[0] ?? null;
+  // Wording only counts on their own site: a link to the United Way's donation page isn't this company's route.
+  const ask = pages
+    .flatMap((p) => p.links.map((l) => ({ ...l, own: normalizeDomain(l.href) === normalizeDomain(p.url) })))
+    .find((l) => PORTAL.test(new URL(l.href).hostname) || (l.own && (DONATION.test(l.text) || DONATION.test(new URL(l.href).pathname))));
+  if (ask) return { phone, formUrl: ask.href.split('#')[0], formKind: 'donation' };
+  const form = pages.find((p) => p.hasForm);
+  return { phone, formUrl: form?.url ?? null, formKind: form ? 'contact' : null };
+}

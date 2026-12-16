@@ -30,3 +30,28 @@ body {
     animation-duration: 0ms !important;
   }
 }
+
+/* Search in progress: a segment slides along a thin track. Reduced motion shows a still, full bar instead. */
+.indeterminate {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-line);
+}
+.indeterminate::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--color-tiger);
+  animation: slide 1.2s ease-in-out infinite;
+}
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate::after { width: 100%; opacity: 0.35; animation: none; }
+}

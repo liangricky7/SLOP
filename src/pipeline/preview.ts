@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { leads } from '@/db/schema';
 import { ask, nullable, supported, type Ask } from '@/lib/anthropic';
 import { run } from '@/lib/key-prompt';
-import { cheap, pickEmail, type Renderer } from '@/lib/render';
+import { channels, cheap, pickEmail, type Renderer } from '@/lib/render';
 
 /**
  * Cheap pass over every new lead, one at a time (so team.md's cache entry is reused):
@@ -28,7 +28,7 @@ const SCHEMA = {
 };
 
 type Lead = typeof leads.$inferSelect;
-export type Preview = { relevance: number; whyRelevant: string; category: string; previewBasis: 'fetched' | 'metadata'; previewEmail: string | null };
+export type Preview = { relevance: number; whyRelevant: string; category: string; previewBasis: 'fetched' | 'metadata'; previewEmail: string | null; previewPhone: string | null; previewFormUrl: string | null; previewFormKind: 'contact' | 'donation' | null };
 
 /** Score one lead. Pure over its deps: no database writes. */
 export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain' | 'provenance'>, deps: { render: Renderer; ask: Ask }): Promise<Preview> {
@@ -52,26 +52,34 @@ export async function score(lead: Pick<Lead, 'companyName' | 'website' | 'domain
     category: a.category.trim().slice(0, 40),
     previewBasis: page ? 'fetched' : 'metadata',
     previewEmail: fetched ? pickEmail(fetched.emails, fetched.url) : null,
+    // Phone, contact form or donation/sponsorship page linked from the homepage, as written there.
+    ...(fetched ? (({ phone, formUrl, formKind }) => ({ previewPhone: phone, previewFormUrl: formUrl, previewFormKind: formKind }))(channels([fetched])) : { previewPhone: null, previewFormUrl: null, previewFormKind: null }),
   };
 }
 
-async function main() {
+/** Score every discovered lead that has no preview yet. Shared by the terminal script and the Search button. */
+export async function previewNew(log: (line: string, step?: 'rate') => void = (l) => console.log(l)): Promise<string> {
   const todo = await db.select().from(leads).where(and(eq(leads.status, 'discovered'), isNull(leads.relevance))).orderBy(asc(leads.discoveredAt));
-  if (!todo.length) return console.log('Nothing to preview. Run discover first.');
+  if (!todo.length) return 'Nothing to preview.';
   let done = 0;
-  for (const lead of todo) {
+  for (const [i, lead] of todo.entries()) {
+    log(`Rating ${i + 1} of ${todo.length}: ${lead.companyName}`, 'rate');
     try {
       const p = await score(lead, { render: cheap, ask });
       // Sole writer of these fields; conditional so a re-run or a decided lead is left alone.
       await db.update(leads).set(p).where(and(eq(leads.id, lead.id), eq(leads.status, 'discovered'), isNull(leads.relevance)));
       done++;
-      console.log(`  ${p.relevance.toFixed(2)} ${lead.companyName}${p.previewBasis === 'metadata' ? ' (site not read)' : ''}`);
+      log(`  ${p.relevance.toFixed(2)} ${lead.companyName}${p.previewBasis === 'metadata' ? ' (site not read)' : ''}`);
     } catch (e) {
       // Partial failure stays consistent: what finished is committed; this lead waits for the next run.
-      console.warn(`  skipped ${lead.companyName}: ${e instanceof Error ? e.message : 'preview failed'}`);
+      log(`  skipped ${lead.companyName}: ${e instanceof Error ? e.message : 'preview failed'}`);
     }
   }
-  console.log(`\nPreviewed ${done} of ${todo.length}. They're waiting in /curate.`);
+  return `Scored ${done} of ${todo.length}.`;
+}
+
+async function main() {
+  console.log(`\n${await previewNew()} They're waiting in Search.`);
 }
 
 if (process.argv[1]?.endsWith('preview.ts')) run(main);

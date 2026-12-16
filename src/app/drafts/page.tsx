@@ -7,7 +7,7 @@ import { undoDecision } from '../actions/curate';
 import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn, type History } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, gold, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, UNDO_MS, who } from '../ui';
+import { CONTACT_CLASS, CONTACT_LABEL, gold, ReachList, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, UNDO_MS, who } from '../ui';
 import { LinkPending } from '../nav-link';
 import { Act, ContactForm, DraftEditor, PinLead, RejectLead } from './controls';
 
@@ -102,7 +102,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     <div className="flex min-h-screen [&:has([data-pending])_main]:pointer-events-none [&:has([data-pending])_main]:opacity-40">
       <section aria-label="Your leads" className="sticky top-0 flex h-screen w-80 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-white px-3 py-6">
         <div className="flex flex-col gap-3 px-2">
-          <h1 className="text-2xl font-bold">Outreach</h1>
+          <h1 className="text-2xl font-bold">Accepted leads</h1>
           <p className="-mt-2 text-[14px] text-muted">Companies the team accepted, grouped by what each needs next. Top of the list first.</p>
           <div role="group" aria-label="Whose leads" className="grid grid-cols-2 rounded-md border border-line bg-paper p-0.5 text-[13px] font-semibold">
             {[['', 'Mine + unclaimed'], ['all', 'Everyone’s']].map(([v, t]) => (
@@ -117,7 +117,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
           <p className="px-2 text-muted">
             No leads yet. Accept some in{' '}
             <Link href="/curate" className="font-semibold text-tiger hover:underline">
-              Review new
+              Search
             </Link>
             .
           </p>
@@ -247,7 +247,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         </Next>
       )}
       {!blockedWhy && mine && !draft && (
-        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `${l.contactEmail ? '' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
+        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `${l.contactEmail ? '' : l.contactFormUrl ? `No email address: draft it anyway and paste it into their ${l.contactFormKind === 'donation' ? 'donation request page' : 'contact form'}. ` : l.contactPhone ? 'No email address, only a phone number: call them, or draft now and add an email later. ' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
           {!formOnly && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
         </Next>
       )}
@@ -266,20 +266,10 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
             <span className="font-mono text-[14px]">{l.contactEmail}</span>
           </p>
         )}
-        {(l.contactPhone || l.contactFormUrl) && (
-          <p className="flex flex-col gap-1 text-[14px]">
-            {l.contactFormUrl && (
-              <span>
-                {l.contactFormKind === 'donation' ? <strong>They take sponsorship/donation requests here (use this first):</strong> : 'Contact form:'}{' '}
-                <a href={l.contactFormUrl} target="_blank" rel="noreferrer" className="font-mono text-tiger hover:underline">{l.contactFormUrl}</a>
-              </span>
-            )}
-            {l.contactPhone && <span>Phone: <span className="font-mono">{l.contactPhone}</span></span>}
-          </p>
-        )}
+        {(l.contactPhone || l.contactFormUrl) && <ReachList r={{ email: null, phone: l.contactPhone, formUrl: l.contactFormUrl, formKind: l.contactFormKind }} />}
         {!l.contactEmail && !l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-muted">SLOP searches the company’s own web pages for an email address when a lead is claimed. It hasn’t found one yet.</p>
+            <p className="text-muted">SLOP searches the company’s own web pages for an email, phone number or web form when a lead is claimed. It hasn’t run yet.</p>
             {mine && <Act run={findContact.bind(null, l.id)} label="Search their site now" className={blockedWhy ? secondary : gold} />}
           </div>
         )}

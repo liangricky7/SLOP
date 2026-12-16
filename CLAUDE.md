@@ -33,7 +33,7 @@ discover ─────┴─► preview ─► [MEMBER: Curate] ─► hunt �
 **Pipes-and-filters over a durable store.** The lead row *is* the pipe; `leads.status` is the program counter. Each stage selects leads by state, does its work, writes **only its own fields**. **No stage imports another stage.** Stages never advance `status` — only the two insert paths and members' actions write it.
 
 How stages run, split by cardinality:
-- **Batch stages** (`import-sheet`, `discover`, `preview`) — terminal scripts: `npx tsx --env-file=.env.local src/pipeline/<x>.ts`. Each calls `boot()` first.
+- **Batch stages** (`import-sheet`, `discover`, `preview`) — terminal scripts: `npx tsx --env-file=.env.local src/pipeline/<x>.ts`. Each calls `boot()` first. `discover` + `preview` also run from the **Search for companies** button on `/curate` (server action `search`, the server's key, one search at a time per server).
 - **Per-lead stages** (`hunt`, `draft`) — triggered by server actions in the UI, using the key held by the Next server.
 
 The Next server and tsx scripts are separate processes on one Postgres database (Supabase); they cooperate only through the database.
@@ -41,10 +41,10 @@ The Next server and tsx scripts are separate processes on one Postgres database 
 ### Stage by stage
 
 - **Discover** — AI writes a *search plan* (queries grouped by bucket, never company names) from `context/team.md` → queries fire at Places (local buckets) and Tavily (national/firm buckets) → normalize, de-dup against **every** row regardless of status, insert as `discovered`. Batch default 20, adjustable; report a shortfall, never pad. **Hard exclusions are a code filter**, never prompt text, and they run **in discover, before insert**, on what the API record already says (location, Places types, domain) — so an excluded company never costs a preview call. Only a rule that needs Preview's `category` runs after Preview. A match is discarded whatever its score. The list (decided 2026-12-15) lives in `src/pipeline/exclusions.ts`: **schools, universities and student/FSAE teams** (peers, not sponsors) and **government and nonprofits** (`.edu`, `.gov`, `.mil`, `.org` domains; Places school/government/worship types; names like *University*, *Foundation*, *Association*).
-- **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail`, set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
+- **Preview** — cheap pass on every new lead: fetch the site (cheap renderer only), regex any listed email into `previewEmail` and any phone, contact form or donation/sponsorship request link into `previewPhone` / `previewFormUrl` / `previewFormKind` (same `channels()` rules as Hunt, homepage only; the Search screen shows them), set `category`, `relevance` 0–1, one-line `whyRelevant`. If the site can't be fetched, score from API metadata and set `previewBasis = 'metadata'`; the UI must mark those scores. No lead reaches Curate without a preview.
 - **Curate** (`/curate`, gate 1) — see Frontend. Accepting makes you the lead's owner.
 - **Hunt** — **starts automatically on accept, and on Take over of a lead that hasn't been hunted** (the action kicks it off in the background; the click never waits). Take over is how the imported leads, which skip Curate, get hunted. Runs only on `accepted` leads and **re-reads status before each expensive step, aborting if it's no longer accepted** — that's how undo cancels it; no cancellation machinery. Ladder, cheapest first:
-  0. `previewEmail` if Preview already found one (don't re-fetch)
+  0. `previewEmail` if Preview already found one (don't re-fetch); Preview's phone/form come along with it
   1. homepage fetch: `mailto:` links, visible addresses
   2. obvious contact/about/team/sponsorship/giving pages the homepage links to on the same host (link-only; SLOP never probes unlinked paths)
   3. model *extraction* over fetched HTML (name + role + email that are on the page) — **only if rungs 0–2 found no address**; a found address ends the ladder
@@ -90,7 +90,7 @@ src/app  →  src/pipeline  →  src/lib  →  src/db        (nothing points bac
   |---|---|
   | `id`, `companyName`, `website`, `nameKey`, `domain`, `provenance`, `discoveredAt` | Discover or Import (insert) |
   | `sheetRow`, `notes`, `sponsorAsk`, `contactMethod`, `locality` | Import |
-  | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail` | Preview |
+  | `relevance`, `whyRelevant`, `category`, `previewBasis`, `previewEmail`, `previewPhone`, `previewFormUrl`, `previewFormKind` | Preview |
   | `status`, `knowsFsae`, `acceptedAt`, `acceptedBy`, `rejectedAt`, `rejectedBy` | A member (UI) |
   | `ownerEmail` | Set to the accepter on accept; changed only by an explicit **Take over** (UI) |
   | `contactName`, `contactRole`, `contactEmail`, `contactConfidence`, `contactSource`, `contactPhone`, `contactFormUrl`, `contactFormKind`, `huntedAt`, `escalations` | Hunt — or a member, via manual entry |
@@ -195,8 +195,8 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
 - Buttons name their effect and keep that name throughout.
 
-**`/companies`** — the year-over-year record. Every company in the store, whatever its pipeline status. Read-mostly.
-- One row per company: name, category, pipeline status, owner, and **one column per season** (newest first) showing contact status and sponsor status in words.
+**`/companies`** — the year-over-year record. Read-mostly. Two tabs: **Following** (default: accepted companies, the ones members care about; the shown season and the one before) and **All companies** (the archive: every company in the store, whatever its pipeline status, every season). Two views: a compact **Table** (one line per company) and a **Board** (a column per sponsor status in the shown season).
+- One row per company: name, owner, pipeline status (archive only), and one column per season (newest first) showing contact status and sponsor status in words.
 - A **season picker** (default: current season) drives the summary counts — contacted, replied, sponsors, declined, not contacted — and each count is a filter.
 - Filter by contact status, sponsor status, pipeline status and owner; search by name; sort by name, last contacted, or sponsor status; group by sponsor status or contact status.
 - Sponsor status is editable inline per season (writes `sponsorships`, records who). Contact status is not editable — it's derived from emails.

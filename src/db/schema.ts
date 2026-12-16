@@ -49,6 +49,9 @@ export const leads = pgTable(
     category: text('category'),
     previewBasis: text('preview_basis', { enum: PREVIEW_BASIS }),
     previewEmail: text('preview_email'),
+    previewPhone: text('preview_phone'),
+    previewFormUrl: text('preview_form_url'),
+    previewFormKind: text('preview_form_kind', { enum: FORM_KIND }),
     // A member (UI); ownerEmail also via Take over
     status: text('status', { enum: LEAD_STATUS }).notNull(),
     knowsFsae: boolean('knows_fsae').notNull().default(false),
@@ -75,6 +78,7 @@ export const leads = pgTable(
     check('leads_confidence_chk', sql`contact_confidence is null or ${oneOf('contact_confidence', CONFIDENCE)}`),
     check('leads_contact_source_chk', sql`contact_source is null or ${oneOf('contact_source', CONTACT_SOURCE)}`),
     check('leads_form_kind_chk', sql`(contact_form_url is null and contact_form_kind is null) or (contact_form_url is not null and ${oneOf('contact_form_kind', FORM_KIND)})`),
+    check('leads_preview_form_kind_chk', sql`(preview_form_url is null and preview_form_kind is null) or (preview_form_url is not null and ${oneOf('preview_form_kind', FORM_KIND)})`),
     check('leads_relevance_chk', sql`relevance is null or (relevance >= 0 and relevance <= 1)`),
   ],
 ).enableRLS();

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Ask } from '../lib/anthropic';
-import { parse, pickEmail, type Page } from '../lib/render';
-import { channels, climb, contactPages, guessEmail, type Contact } from './hunt';
+import { channels, parse, pickEmail, type Page } from '../lib/render';
+import { climb, contactPages, guessEmail, type Contact } from './hunt';
 
 const NO_CHANNEL = { phone: null, formUrl: null, formKind: null };
 
