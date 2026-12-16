@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { emails, leads } from '@/db/schema';
 import { currentSeason } from '@/db/season';
 import { undoDecision } from '../actions/curate';
-import { findContact, markReplied, takeOver, undoReject, writeDraft } from '../actions/drafts';
+import { findContact, markReplied, renderInBrowser, takeOver, undoReject, writeDraft } from '../actions/drafts';
 import { guard, UNDO_WINDOW } from '../guard';
 import { at, loadHistory, seasonsIn, type History } from '../history';
 import { CONTACT_CLASS, CONTACT_LABEL, gold, ReachList, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, UNDO_MS, who } from '../ui';
@@ -31,7 +31,7 @@ type Stage = (typeof GROUPS)[number][0];
 const NEXT: Record<Stage, string> = {
   unresolved: 'Copied. Mark it sent once it’s gone',
   approval: 'Read the draft and approve it',
-  approved: 'Copy it into Gmail',
+  approved: 'Copy it and send it',
   ready: 'Write the email',
   unhunted: 'Find a contact',
   dead: 'Enter a contact by hand',
@@ -50,6 +50,7 @@ const latestContact = (h: History, id: string) =>
   [...(h.get(id)?.entries() ?? [])].filter(([, c]) => c.contact !== 'none').sort(([a], [b]) => b.localeCompare(a))[0]?.[1].contact ?? 'none';
 /** Any channel at all: an email, a phone or a web form. Without one a hunted lead is a Dead End. */
 const reachable = (l: Lead) => !!(l.contactEmail || l.contactPhone || l.contactFormUrl);
+const FORM_WORD = { contact: 'contact form', donation: 'sponsorship request page' } as const;
 const SOURCE = { manual: 'Entered by hand', preview: 'Listed on their homepage', hunt: 'Found by contact search' } as const;
 
 export default async function Drafts({ searchParams }: { searchParams: Promise<Params> }) {
@@ -74,9 +75,7 @@ export default async function Drafts({ searchParams }: { searchParams: Promise<P
     if (now.sponsor === 'sponsor') return ['Sponsors us this season', `Sponsors us in ${season}. Never cold-email a current sponsor.`];
     if (now.sponsor === 'declined') return ['Declined this season', `Said no in ${season}. Back in play next season.`];
     if (now.contact !== 'none') return [`${now.contact === 'replied' ? 'Replied' : 'Emailed'} this season`, `Already ${now.contact === 'replied' ? 'emailed, and they replied,' : 'emailed'} in ${season}. One email per company per season.`];
-    // Same refusal as the draft stage: renewals aren't designed yet (open question 8).
-    if (latestContact(h, id) !== 'none') return ['Emailed last season', 'Emailed in an earlier season. Renewal emails aren’t built yet: write this one by hand in Gmail.'];
-    return null;
+    return null; // an earlier season isn't a block: the draft opens with last season's renewal line
   };
   const stage = (l: Lead): Stage => {
     const d = draftOf.get(l.id);
@@ -175,10 +174,13 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
   const mine = l.ownerEmail === me;
   const badge = BADGE[l.contactConfidence ?? 'unknown'];
   const formOnly = /contact form/i.test(l.contactMethod ?? '');
+  // Where the email goes: their form when they asked for one (sheet note or a donation/sponsorship page) or when there's no address.
+  const to = l.contactFormUrl && (formOnly || l.contactFormKind === 'donation' || !l.contactEmail) ? { url: l.contactFormUrl, kind: l.contactFormKind ?? 'contact' } : null;
+  const renewal = latestContact(h, l.id) !== 'none' || [...(h.get(l.id)?.values() ?? [])].some((c) => c.sponsor !== 'prospect');
   const emailed = latestContact(h, l.id) === 'contacted'; // sent, no reply yet: Mark replied applies
   const claim = (className?: string) => <Act run={takeOver.bind(null, l.id, l.ownerEmail)} label={l.ownerEmail ? `Take over from ${who(l.ownerEmail, me)}` : 'Claim lead'} className={className} />;
   // Your own accept, still in the 10-minute window, nothing drafted: it can go back to Review.
-  const undoAccept = mine && !draft && l.acceptedBy === me && !!l.acceptedAt && Date.now() - l.acceptedAt.getTime() < UNDO_MS;
+  const undoAccept = mine && !draft && !l.sheetRow && l.acceptedBy === me && !!l.acceptedAt && Date.now() - l.acceptedAt.getTime() < UNDO_MS;
   const editable = draft?.subject != null && draft.body != null && (draft.status === 'drafted' || draft.status === 'approved');
 
   // The outreach track. Only the first unfinished step is "now"; a closed lead shows its reason instead.
@@ -187,7 +189,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
     ['Contact', reachable(l)],
     ['Draft', !!draft],
     ['Approve', draft?.status === 'approved'],
-    ['Copy to Gmail', !!draft?.copiedAt],
+    [to ? 'Copy to their form' : 'Copy to Gmail', !!draft?.copiedAt],
     ['Mark sent', at(h, l.id, season).contact !== 'none'],
   ];
   const now = steps.findIndex(([, ok]) => !ok);
@@ -247,8 +249,8 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         </Next>
       )}
       {!blockedWhy && mine && !draft && (
-        <Next text={formOnly ? 'The team sheet says they only take a contact form, so SLOP won’t cold-email them. Use the form on their site.' : `${l.contactEmail ? '' : l.contactFormUrl ? `No email address: draft it anyway and paste it into their ${l.contactFormKind === 'donation' ? 'donation request page' : 'contact form'}. ` : l.contactPhone ? 'No email address, only a phone number: call them, or draft now and add an email later. ' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template and adds a line about them from their website. You edit it before anything goes out.`}>
-          {!formOnly && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
+        <Next text={formOnly && !to ? 'The team sheet says they take a contact form, and SLOP has no link to it yet. Search their site, or enter the form link below; then you can draft the message for it.' : `${to ? `This one goes into their ${FORM_WORD[to.kind]}, not Gmail: you paste it there. ` : l.contactEmail ? '' : l.contactPhone ? 'No email address, only a phone number: call them, or draft now and add an email later. ' : 'No contact yet: you can still draft and add one later. '}SLOP fills the team’s ${l.knowsFsae ? '“knows FSAE”' : '“explains FSAE”'} template${renewal ? ', opens with a line about last season,' : ''} and adds a line about them from their website. You edit it before anything goes out.`}>
+          {!(formOnly && !to) && <Act run={writeDraft.bind(null, l.id)} label="Write draft" className={gold} />}
         </Next>
       )}
 
@@ -276,9 +278,8 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
         {!reachable(l) && l.huntedAt && (
           <div className="flex flex-wrap items-center gap-2.5">
             <p className="text-muted">The contact search found no address on their own pages. If you find one elsewhere (LinkedIn, a call, a career fair), enter it below.</p>
-            <button disabled className={`${secondary} h-8`} title={`Not built yet. Used ${l.escalations} times.`}>
-              Open site in a real browser (coming)
-            </button>
+            {mine && l.contactSource !== 'manual' && <Act run={renderInBrowser.bind(null, l.id)} label="Search their site in a real browser" />}
+            {l.escalations > 0 && <span className="text-[13px] text-muted">Tried in a browser {l.escalations === 1 ? 'once' : `${l.escalations} times`}.</span>}
           </div>
         )}
         {mine ? (
@@ -295,7 +296,7 @@ function Detail({ lead: l, season, me, h, draft, sent, blockedWhy, view }: { lea
 
       {editable &&
         (mine ? (
-          <DraftEditor key={draft.id} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
+          <DraftEditor key={draft.id} to={to && { url: to.url, label: FORM_WORD[to.kind] }} draft={{ id: draft.id, subject: draft.subject!, body: draft.body!, status: draft.status as 'drafted' | 'approved', copied: !!draft.copiedAt }} />
         ) : (
           <p className="text-muted">{who(l.ownerEmail, me)}’s draft. Only the owner edits, approves and sends it.</p>
         ))}

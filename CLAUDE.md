@@ -18,7 +18,7 @@ Invariants — every feature is subordinate to these:
 1. **Provenance.** No company enters the store unless a real API or the workbook produced it, and **no fact about a company originates with the model**. Every company-specific claim (in `whyRelevant` or a draft's hook) must trace to retrieved text: the fetched page or the API record. No retrieved fact → fall back to generic framing, never invent.
 2. **Cheap before expensive.** Shallow work on everything; slow/costly/blockable work only on human-accepted leads, and it stops if acceptance is withdrawn.
 3. **Confidence over certainty.** Label uncertainty instead of resolving it. A guessed email never looks verified, in data or UI.
-4. **Permanent rejection.** A rejected company never resurfaces. The only reversal is the immediate undo: by the member who rejected it, within 10 minutes.
+4. **Permanent rejection.** A rejected company never resurfaces on its own. Two reversals only: the immediate undo (by the member who rejected it, within 10 minutes), and a deliberate **Un-reject** on `/companies`, which is an accept by the member who presses it (they own it, it's recorded as theirs, its hunt starts).
 5. **Human gates are real.** A member decides what gets pursued (Curate) and what gets sent (Approve). Neither may be defaulted, batched, or auto-confirmed. Every gate decision records **who** made it.
 6. **Sending is manual.** SLOP never transmits email (deliverability + CAN-SPAM). Enforced by absence: no SMTP, mail API, or scheduler in the dependency tree.
 7. **One voice per company.** Two members must never email the same company in the same season. Every accepted lead has one owner; only the owner drafts, approves and marks sent.
@@ -53,7 +53,7 @@ The Next server and tsx scripts are separate processes on one Postgres database 
   On every page it reads, hunt also keeps a **phone** and one **web form**, by code only, never the model. A **donation/sponsorship request route** (a request or giving page on their own site, or a known giving portal it links to) beats a same-site **contact form**: it's the route the company asked for. A found address still ends the ladder; channels from the pages read so far are kept with it. Rung 0 fetches nothing, so it finds none.
 
   Sets `huntedAt` when done. No email, phone or form → **Dead End**: kept, flagged in `/drafts`, never hidden or dropped.
-- **Draft** — only for leads the owner explicitly selects. **Fill-in-the-blank templates, not free writing.** Hand-written templates live in `context/templates/`, read per invocation like `team.md`: fixed text (introduction, value pitch, sponsor-packet offer) with a few named slots. There is one template per value pitch, each in a knows-FSAE and a doesn't-know version; code picks the version by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). The model sees team narrative from `team.md`, the company's retrieved text, `sponsorAsk`, `notes` and `locality`, and returns JSON: which value-pitch template fits, plus a one- or two-sentence `hook` about the company. Code fills the slots (contact name when known, company name, hook) and assembles the email — **the model never writes the rest of it**. Hook from retrieved facts only; no usable fact → the template's generic line stays. Must branch on `contactMethod` — a `Contact form` lead can't be cold-emailed. **Refuse any lead with a `sent` email in the current season, and any lead whose sponsor status this season is `sponsor` or `declined`.** A company contacted in an earlier season may be drafted again, but the draft view shows its season history and the draft must not read as a first contact (see open question on renewals).
+- **Draft** — only for leads the owner explicitly selects. **Fill-in-the-blank templates, not free writing.** Hand-written templates live in `context/templates/`, read per invocation like `team.md`: fixed text (introduction, value pitch, sponsor-packet offer) with a few named slots. There is one template per value pitch, each in a knows-FSAE and a doesn't-know version; code picks the version by `knowsFsae` (true = assumes FSAE familiarity; false = explains FSAE before the ask). The model sees team narrative from `team.md`, the company's retrieved text, `sponsorAsk`, `notes` and `locality`, and returns JSON: which value-pitch template fits, plus a one- or two-sentence `hook` about the company. Code fills the slots (contact name when known, company name, hook) and assembles the email — **the model never writes the rest of it**. Hook from retrieved facts only; no usable fact → the template's generic line stays. Must branch on `contactMethod`: a `Contact form` lead is drafted only once its form link is known (`contactFormUrl`, from hunt or typed by the owner), and that draft goes into the form, not Gmail. **Refuse any lead with a `sent` email in the current season, and any lead whose sponsor status this season is `sponsor` or `declined`.** A company with an earlier season is a **renewal**: every template carries a `{{history}}` slot in front of the hook, and code fills it from `context/renewal.md` with the line for the company's latest earlier season (sponsor > declined > in talks > replied > contacted; empty on a first contact). The state comes from the database, never the model; `standing()` in `draft.ts` decides, and the rollover test drives it across August 1.
 - **Approve** (`/drafts`, gate 2) — see Frontend.
 
 ### Contact confidence
@@ -192,6 +192,8 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - The owner selects leads to draft. Draft view: editable subject/body. **Editing is the main path**: a lead is drafted once, and changes are made by hand in the editor. Regenerating is a deliberate secondary action (it costs a new model call), never the default way to fix a draft.
 - **Approve** is explicit, per draft, never batched. **Copy email is disabled until approved.** Any edit to an approved draft returns it to `drafted`.
 - After copy the owner must resolve: **Mark sent** (sets `sentAt`, `sentBy`, `season`) or defer (stays in the visible Unresolved Queue). Optionally mark `replied` later.
+- A draft goes into their **web form** instead of Gmail when the sheet says `Contact form`, when the form is a donation/sponsorship request page, or when there's no address. The editor says so and offers **Open their contact form / sponsorship request page** beside Copy email; Mark sent then means submitted.
+- A Dead End's **Search their site in a real browser** runs rung 4 (Playwright via the `browser` renderer), owner only, and counts each use in `escalations`.
 - **Kill draft** deletes it (lead stays accepted). **Reject lead** sends it to the graveyard from here too.
 - Buttons name their effect and keep that name throughout.
 
@@ -200,6 +202,7 @@ Server components to read, server actions to mutate. **No hand-built REST layer,
 - A **season picker** (default: current season) drives the summary counts — contacted, replied, sponsors, declined, not contacted — and each count is a filter.
 - Filter by contact status, sponsor status, pipeline status and owner; search by name; sort by name, last contacted, or sponsor status; group by sponsor status or contact status.
 - Sponsor status is editable inline per season (writes `sponsorships`, records who). Contact status is not editable — it's derived from emails.
+- The **graveyard** is All companies filtered to pipeline `Rejected`. Each rejected row has **Un-reject** (one click, a conditional update on `status = 'rejected'`): an accept by you, so you own it and its hunt starts. Another member's leftover unsent draft is deleted, as on Take over.
 - It's a data table: real `<table>`, sticky header, tabular figures, wide tables scroll horizontally inside their box.
 
 **Design:** internal power tool — dense, fast, legible, like an email client or ticket queue. Neutral base; LSU purple (`#461D7C`) / gold (`#FDD023`) as accents and state signals only. One utility typeface. Motion only where it does work. Visible focus, respects reduced motion. No hero, gradients, or ambient animation. Mobile is a non-goal.
@@ -219,8 +222,9 @@ Models: **one small model for every stage**, because drafting only writes the ho
 ```
 context/team.md                 hand-written context, inlined into every AI prompt
 context/templates/              hand-written email templates with slots; Draft fills the slots
+context/renewal.md              hand-written renewal lines, one per last-season state; Draft fills {{history}}
 src/db/                         schema.ts, index.ts (sole connection owner), normalize, season
-src/lib/                        keys, key-prompt, anthropic, auth (dev-only identity), search, render, sheet
+src/lib/                        keys, key-prompt, anthropic, auth (dev-only identity), search, render, spend, sheet
 src/pipeline/                   import-sheet, discover, preview, hunt, draft
 src/app/                        /curate, /drafts, /companies, server actions, key gate, auth/callback (dev)
 ```
@@ -251,15 +255,15 @@ Add complexity only when a real need shows up — never in anticipation.
 1. ~~**Hard exclusion list**~~ — decided 2026-12-15: schools/student teams and government/nonprofits (see Discover). Add rules as discovery shows what slips through.
 2. **What earns `verified`?** Until answered, nothing writes it.
 3. ~~**Hunting the imported leads**~~ — decided 2026-12-15: hunt on **Take over** (see Hunt).
-4. **Un-reject** — a mis-keyed `R` has no recovery after the undo window. Graveyard review screen?
-5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them. Decided 2026-12-15: **no caps for now** (every call is Haiku 5.5 with thinking off); revisit in v0.4 if spend shows up.
-6. **Relevance collapse** — if preview scores bunch around 0.5, sorting stops meaning anything. Detect it?
+4. ~~**Un-reject**~~ — decided 2026-12-15: Un-reject on `/companies` → All companies, as an accept by the member (see invariant 4 and Frontend).
+5. **Spend ceiling** — nothing caps repeated discovery runs or auto-hunts, and now several members can trigger them. Decided 2026-12-15: **no caps for now** (every call is Haiku 5.5 with thinking off). Spend is now counted per process at list price (`src/lib/spend.ts`), shown on the Search screen and printed after terminal runs; add a cap only if those numbers ask for one.
+6. ~~**Relevance collapse**~~ — decided 2026-12-15: when five or more waiting leads all score within 0.1 of each other, the Search screen says the order means little. Tune the threshold on real scores.
 7. **Draft quality** — how do we judge "researched, not mail-merged"? First check: draft 10 real leads and have the PR lead judge them blind.
-8. **Renewals** — a past sponsor or a company contacted last season needs a different email from a cold one. A third template, or a flag on the existing two?
+8. ~~**Renewals**~~ — decided 2026-12-15: a flag on the existing templates, not a third set: one `{{history}}` slot filled by code from `context/renewal.md` (see Draft). The lines are starter drafts; the team rewrites them.
 9. **Hosting and the key** — the in-memory key gate needs a long-running server. If the TigerRacing system runs on serverless, the key needs a secret store, which breaks "never env-read". Decide when the host is known.
 10. **Host system identity** — what the TigerRacing system will hand `currentMember()`, and whether its people are keyed by email.
 
-11. **Form and portal leads** — Draft still refuses a sheet `Contact form` lead, and the copy flow says "paste into Gmail". Should a lead whose route is a contact form or a donation/sponsorship portal get a draft labelled "paste into their form" instead, with Mark sent meaning "submitted"? Decide with the `/drafts` UI for the new channels.
+11. ~~**Form and portal leads**~~ — decided 2026-12-15: drafted like any other lead once the form link is known, labelled "paste into their form", Mark sent = submitted (see Draft and Frontend).
 
 ## Deferred (with revisit trigger)
 
@@ -270,6 +274,6 @@ Add complexity only when a real need shows up — never in anticipation.
 
 ## Current state (2026-12-15)
 
-Done: scaffold and key gate; normalize/season with checks; schema on Supabase; all three screens (`/companies`, `/drafts`, `/curate`) on real tables; hunt (`src/pipeline/hunt.ts`, rungs 0–3, starts on accept and on Take over) and draft (`src/pipeline/draft.ts`, slot templates) wired into `/drafts`. **`context/team.md` and `context/templates/` are starter drafts** written from this spec only — replace them from the sponsorship packet and the team's templates before the first real draft. Shelved: workbook import (branch `v0.1-import`, waiting for the OneDrive file to download). Stand-in: `src/lib/auth.ts` treats the first `ALLOWED_EMAILS` entry as the member until Google sign-in lands. AI stages are tested with the model stubbed; the first live call happens when a member unlocks with a real key.
+Done: v0.1–v0.3 (scaffold, key gate, sign-in, schema on Supabase, normalize/season, all three screens, hunt with phone/form channels, draft, search, discover, preview, the Search button) and **v0.4**: form and portal leads drafted for their form, renewals via `{{history}}` and `context/renewal.md` with a rollover test, Un-reject on `/companies`, the spend counter, the relevance-bunching note, and the manual Playwright rung. **`context/team.md`, `context/templates/` and `context/renewal.md` are starter drafts** written from this spec only — replace them from the sponsorship packet and the team's templates before the first real draft. Shelved: workbook import (branch `v0.1-import`, waiting for the OneDrive file to download). Stand-in: `src/lib/auth.ts` treats the first `ALLOWED_EMAILS` entry as the member until Google sign-in lands. AI stages are tested with the model stubbed; the first live call happens when a member unlocks with a real key.
 
 Build order lives in [`ROADMAP.md`](ROADMAP.md): five usable versions — v0.1 the record (foundation, import, `/companies`), v0.2 work the backlog (`team.md`, render, hunt, draft, `/drafts`), v0.3 find new sponsors (search, discover, preview, `/curate`), v0.4 team-ready hardening, v1.0 merge into the TigerRacing system. Import still runs before any discovery, or discovery burns Places calls re-finding the 336 known companies.

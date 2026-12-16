@@ -31,16 +31,21 @@ async function politeWait(host: string) {
   await new Promise((r) => setTimeout(r, at - Date.now()));
 }
 
+/** A website as stored (maybe without a scheme) as a URL, or null when it isn't one. */
+function toUrl(raw: string): URL | null {
+  try {
+    return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return null;
+  }
+}
+
 /** The cheap adapter: plain fetch + Cheerio. The only one that ever runs automatically. */
 // ponytail: no robots.txt check; add one if a site ever objects (the rate limit and honest UA are the politeness today).
 export const cheap: Renderer = {
   async render(raw) {
-    let url: URL;
-    try {
-      url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-    } catch {
-      return null;
-    }
+    const url = toUrl(raw);
+    if (!url) return null;
     await politeWait(site(url.href)); // www.acme.com and acme.com share one slot
     try {
       const res = await fetch(url, { headers: { 'user-agent': USER_AGENT, accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -53,6 +58,33 @@ export const cheap: Renderer = {
       return parse(res.url || url.href, html);
     } catch {
       return null;
+    }
+  },
+};
+
+/**
+ * The browser adapter: a real Chromium render, for sites that build their page in JavaScript.
+ * Manual only (a member's button on a Dead End), never automatic. Same user agent, rate limit and
+ * off-site rule as the cheap one; a blocked or failed page is null, never retried or worked around.
+ */
+// ponytail: one browser launch per page (about a second each); keep one open per hunt if this gets used a lot.
+export const browser: Renderer = {
+  async render(raw) {
+    const url = toUrl(raw);
+    if (!url) return null;
+    await politeWait(site(url.href));
+    const { chromium } = await import('playwright'); // loaded only when a member presses the button
+    const b = await chromium.launch();
+    try {
+      const page = await b.newPage({ userAgent: USER_AGENT });
+      const res = await page.goto(url.href, { waitUntil: 'networkidle', timeout: 20_000 });
+      if (!res?.ok() || site(page.url()) !== site(url.href)) return null;
+      const html = await page.content();
+      return html.length > MAX_BYTES ? null : parse(page.url(), html);
+    } catch {
+      return null;
+    } finally {
+      await b.close();
     }
   },
 };

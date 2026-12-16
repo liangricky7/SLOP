@@ -33,7 +33,7 @@ const once = (fn: () => void) => ({
  * save runs behind it. A failed save puts it back and says why. Every decision of
  * this visit stays listed with its own Undo for 10 minutes.
  */
-export function Deck({ initial }: { initial: Lead[] }) {
+export function Deck({ initial, spent, bunched }: { initial: Lead[]; spent: string; bunched: boolean }) {
   const [queue, setQueue] = useState(initial);
   const [cur, setCur] = useState(0);
   const [done, setDone] = useState<Done[]>([]);
@@ -146,7 +146,7 @@ export function Deck({ initial }: { initial: Lead[] }) {
         <div className="flex flex-col gap-3 px-2">
           <h1 className="text-2xl font-bold">Search</h1>
           <p className="-mt-2 text-[14px] text-muted">New companies SLOP found, best fit first. Decide on each one.</p>
-          <SearchButton />
+          <SearchButton spent={spent} />
         </div>
         {queue.length > 0 && (
           <div className="flex flex-col gap-0.5">
@@ -154,6 +154,11 @@ export function Deck({ initial }: { initial: Lead[] }) {
               To decide
               <span className="text-muted">{queue.length}</span>
             </h2>
+            {bunched && (
+              <p role="note" className="mx-2 mb-1 text-[13px] text-amber-900">
+                These scores are all within 0.1 of each other, so the order says little about fit. Read each one.
+              </p>
+            )}
             <ul aria-label={`${queue.length} companies to decide`} className="flex flex-col gap-0.5">
               {queue.map((x, i) => (
                 <li key={x.id} aria-current={i === cur ? 'true' : undefined} data-row>

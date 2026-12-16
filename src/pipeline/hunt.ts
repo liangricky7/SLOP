@@ -1,9 +1,9 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { fold, normalizeDomain, personName, SITE_BUILDER } from '@/db/normalize';
 import { leads } from '@/db/schema';
 import { ask, nullable, type Ask } from '@/lib/anthropic';
-import { bare, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
+import { bare, browser, channels, cheap, findEmails, pickEmail, type Page, type Renderer } from '@/lib/render';
 
 export type Contact = {
   name: string | null;
@@ -139,4 +139,35 @@ export async function hunt(leadId: string): Promise<{ ok: boolean; message: stri
   if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
   const none = c.phone || c.formUrl ? 'No email, but found another way to reach them on their site.' : 'Dead end: no contact on their site.';
   return { ok: true, message: { found: 'Found a contact on their site.', guessed: 'Guessed an address from a name on their site.', none }[c.confidence] };
+}
+
+/**
+ * Rung 4, manual only: render the site in a real browser and climb rungs 1-3 again on what it shows.
+ * Only for a Dead End the hunt left (not one a member entered by hand). Every use counts in
+ * `escalations`, found or not. The write is conditional on it still being that Dead End.
+ */
+export async function escalate(leadId: string): Promise<{ ok: boolean; message: string }> {
+  const deadEnd = and(
+    eq(leads.id, leadId),
+    eq(leads.status, 'accepted'),
+    isNotNull(leads.huntedAt),
+    isNull(leads.contactEmail),
+    isNull(leads.contactPhone),
+    isNull(leads.contactFormUrl),
+    or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
+  );
+  const [lead] = await db.update(leads).set({ escalations: sql`${leads.escalations} + 1` }).where(deadEnd).returning({ website: leads.website });
+  if (!lead) return { ok: false, message: 'Not run: this lead isn’t a Dead End any more.' };
+  const stillDead = async () => (await db.select({ id: leads.id }).from(leads).where(deadEnd)).length > 0;
+  const c = await climb({ website: lead.website, previewEmail: null }, { render: browser, ask, stillAccepted: stillDead });
+  if (c === 'stopped') return { ok: false, message: 'Stopped: the lead changed meanwhile.' };
+  if (c === 'unreachable') return { ok: false, message: 'The browser couldn’t open their site either. Enter a contact by hand.' };
+  if (!c.email && !c.phone && !c.formUrl) return { ok: true, message: 'Rendered their site in a browser: still nothing to reach them by.' };
+  const rows = await db
+    .update(leads)
+    .set({ contactName: c.name, contactRole: c.role, contactEmail: c.email, contactConfidence: c.confidence, contactSource: 'hunt', contactPhone: c.phone, contactFormUrl: c.formUrl, contactFormKind: c.formKind, huntedAt: new Date() })
+    .where(deadEnd)
+    .returning({ id: leads.id });
+  if (!rows.length) return { ok: false, message: 'Discarded: someone entered a contact first.' };
+  return { ok: true, message: c.email ? 'Found a contact once the page was rendered.' : 'No email, but found another way to reach them once the page was rendered.' };
 }

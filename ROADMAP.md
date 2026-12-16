@@ -9,7 +9,7 @@ Five versions. **Each one is usable on its own**: when it's done, the team can d
 | **v0.1** | The record | See every company in the workbook, by season, filter by contact and sponsor status, and record sponsor decisions together | $0 |
 | **v0.2** | Work the backlog | Take the ~170 pre-vetted `Need to reach out` companies, find a contact, draft, approve and send | under $1 |
 | **v0.3** | Find new sponsors | Discover and score new companies, swipe through them, and push accepted ones into the same draft flow | under $1 per 100 leads |
-| **v0.4** | Team-ready | Run campaigns with several members without overspending, losing mis-rejected companies, or sending renewals as cold emails | small |
+| **v0.4** | Team-ready | Draft form and portal leads, roll into next season hands-free with renewal emails instead of cold ones, recover mis-rejected companies, and see what discovery costs | small |
 | **v1.0** | Merge-ready | Hand SLOP to the TigerRacing system: its identity, its hosting, its key handling | — |
 
 ## Why this order
@@ -109,23 +109,43 @@ Each version below lists: the **steps** in build order (each one small enough to
 
 ---
 
-## v0.4 — Team-ready
+## v0.4 — Team-ready (built 2026-12-15)
 
-**Usable for:** running a whole campaign as a team. Spending is visible and capped, mistakes are recoverable, and next season's renewals don't go out as cold emails.
+**Status:** all seven steps are built. The decisions below are recorded in `CLAUDE.md` (open questions 4, 6, 8 and 11). The renewal and rollover checks live in `src/pipeline/draft.test.ts`; the un-reject race and the form-lead refusal rest on conditional updates and a refusal in `draft.ts`, with no database in the test run. Still to do by hand: one real campaign week (the "done when" below), and the team rewriting `context/renewal.md`.
+
+**Usable for:** running a whole campaign as a team, this season and the next. Every reachable lead can be drafted, including the ones that take a contact form. On August 1 the new season starts without anyone touching anything, and last season's companies get a follow-up, not a cold email. A mis-rejected company can be brought back, and the team can see what discovery is costing.
+
+**Why now:** two gaps block real use. Draft refuses every sheet lead whose `Contact Method` is `Contact form` (about 100 of the 336). It also refuses every company contacted in an earlier season (`src/pipeline/draft.ts`, "renewal emails aren't designed yet"). This season that only affects a few rows. On **2027-08-01** it covers nearly every company in the store, so renewals have a hard deadline. The rest of this version is cheap insurance, built in order of how much real use asks for it.
 
 **Decide first:**
-- The renewal template (Q8).
-- Whether to detect relevance scores bunching up (Q6) — look at real v0.3 scores first.
+- **Form and portal leads (Q11).** Recommended: draft them like any other lead, label the draft "Paste into their form", and have Copy open `contactFormUrl`. Mark sent then means "submitted". The two gates and the season record don't change.
+- **Renewals (Q8).** Recommended: a flag on the existing templates, not a third set. Each template gets one `{{history}}` slot. Code fills it from the database (they sponsored last season / we wrote last season / they replied), and the model still writes only the hook. A third template set would double the files the team has to keep in step.
+- **Un-reject (Q4).** Recommended: un-rejecting is an accept by you. You become the owner, the hunt starts, and your name goes on `acceptedBy`. This changes invariant 4 in `CLAUDE.md`. Rejected leads already show, struck through, on `/companies` → All companies, so that tab can be the graveyard and no new screen is needed.
+- **Spend (Q5).** Still "no caps". Measure first; add a cap only if the numbers ask for one.
 
-**Steps** (pick from this list by what v0.2–v0.3 use showed; each is small):
-1. **Spend ceiling** — a running Claude, Places and Tavily cost per day, shown in the UI, and a hard stop at the cap.
-2. **Graveyard** — a screen of rejected companies with a deliberate, logged un-reject. It's deliberately slower than `R`.
-3. **Renewals** — a third template for companies contacted or sponsoring in an earlier season, using their season history.
-4. **Manual Playwright** — the "Render site in browser" button on Dead Ends, counting `escalations`.
-5. **Relevance check** — warn when a batch's scores bunch up, so the sort order stops pretending.
-6. **Season rollover** — on the first day of a new season, `/companies` and drafting rules switch over with nothing to do by hand. Test it with a fixed date.
+**Steps** (in this order; each is small):
+1. **Form and portal leads.** Draft stops refusing `Contact form` leads that have a `contactFormUrl` (found by hunt or entered by hand). The draft view says where it goes: "Paste into their contact form" or "Paste into their sponsorship request page". Copy opens the form link next to copying the text. A lead with only a phone gets no draft and shows the number. *Done: a sheet `Contact form` lead goes from Take over to marked sent, and `/companies` shows it as Contacted.*
+2. **Renewals.** Add the `{{history}}` slot to every template in `context/templates/`. Code picks the line from the lead's past seasons: sponsored, declined, replied or just contacted. With no past contact the slot is empty, which gives today's cold email. Remove the "contacted in an earlier season" refusal from `draft.ts` and the matching message in `/drafts`. The current-season refusals stay exactly as they are. *Done: a 2026-27 sponsor drafted in 2027-28 thanks them for last season. A company that declined isn't pitched as if it never heard from us.*
+3. **Season rollover test.** Everything already asks `currentSeason()` per request, so the switch itself is free. What's missing is proof. The drafting rule is a pure `standing(sent, sponsors, season)`, and one test drives it with `seasonOf()` of 2027-07-31 and 2027-08-01: the same lead goes from "already contacted" (refused) to "renewal" (drafted). *Done: the test passes, and no date math was added outside `src/db/season.ts`.*
+4. **Graveyard / un-reject.** Add a **Rejected** filter on `/companies` → All companies, plus an **Un-reject** button on rejected rows. One click and a confirm toast name the company. It's deliberately slower than `R`, which is one key. It runs as a conditional update (`WHERE status = 'rejected'`), sets you as owner and accepter, and starts the hunt. *Done: two members un-rejecting the same company leaves one owner, and the other is told who got there first.*
+5. **Spend counter.** Keep today's model tokens, Places calls and Tavily credits on `globalThis` in the Next server (where Search, hunt and draft run), and show the dollar total on the Search screen. `tsx` runs print their own totals when they finish. *Done: after one Search the number matches the provider dashboards to within a cent.*
+6. **Relevance check.** After a Search, if the batch's relevance scores sit within a narrow band (say a spread under 0.1), say so on the Search screen. Then the sort order isn't trusted blindly. Build it only if real scores show the problem (Q6).
+7. **Manual Playwright.** Make the disabled "Render site in browser" button real: a Playwright adapter behind the `Renderer` port, rungs 1–3 run again on the rendered page, `escalations` + 1. It comes last because phone and form channels now turn most would-be Dead Ends into reachable leads. Build it when the Dead End count says the button would get used.
 
-**Done when:** one real campaign week runs with two or more members and stays within its spending cap, with no company emailed twice and nothing lost to a mis-swipe.
+**Checks:**
+- **Renewal line** — for each past-season state (sponsor, declined, replied, contacted, none), compose picks the right `{{history}}` line, and the model's answer can't change it.
+- **Rollover** — one lead, two dates a day apart: refused on 07-31, drafted as a renewal on 08-01.
+- **Un-reject race** — two un-rejects on one lead: exactly one returns a row.
+- **Form leads** — a `Contact form` lead with no form link is still refused, with a message saying how to get one.
+
+**You'll learn:**
+- How a time boundary is tested by passing in the clock, not by waiting for August.
+- Why a fact the database knows (they sponsored last year) goes into the email through code, not through the model.
+- How turning a rule around ("rejection is permanent") is a spec change first and a code change second.
+
+**Done when:** a campaign week runs with two or more members, every reachable lead can be drafted (email or form), nothing is lost to a mis-swipe, and the rollover test proves next August needs no hands.
+
+**Cost:** about the same as v0.2. Renewal lines come from the database and cost nothing, and form drafts are ordinary drafts.
 
 ---
 

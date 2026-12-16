@@ -7,7 +7,7 @@ import { CONFIDENCE, emails, FORM_KIND, leads } from '@/db/schema';
 import { seasonOf } from '@/db/season';
 import { guard, UNDO_WINDOW } from '../guard';
 import { draft } from '@/pipeline/draft';
-import { hunt } from '@/pipeline/hunt';
+import { escalate, hunt } from '@/pipeline/hunt';
 import { huntLater } from '../hunt-later';
 import type { Result } from './companies';
 
@@ -150,7 +150,7 @@ export async function markCopied(emailId: string): Promise<Result & { text?: str
       .returning({ subject: emails.subject, body: emails.body });
   });
   if (!rows.length) return { ok: false, message: 'Copy not recorded: the draft changed.' };
-  return { ...done('Copied. Paste it into Gmail, send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
+  return { ...done('Copied. Paste it where it goes (Gmail or their form), send it there, then mark it sent.'), text: `Subject: ${rows[0].subject}\n\n${rows[0].body}` };
 }
 
 export async function markSent(emailId: string): Promise<Result> {
@@ -194,6 +194,16 @@ export async function findContact(leadId: string): Promise<Result> {
   const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
   if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can hunt this lead. Take it over first.' };
   const r = await hunt(leadId).catch(said);
+  revalidatePath('/', 'layout');
+  return r;
+}
+
+/** Rung 4 for a Dead End: render their site in a real browser and look again. Owner only, counted in escalations. */
+export async function renderInBrowser(leadId: string): Promise<Result> {
+  const me = await guard();
+  const [l] = await db.select({ owner: leads.ownerEmail }).from(leads).where(eq(leads.id, leadId));
+  if (l?.owner !== me.email) return { ok: false, message: 'Only the owner can search this lead. Take it over first.' };
+  const r = await escalate(leadId).catch(said);
   revalidatePath('/', 'layout');
   return r;
 }

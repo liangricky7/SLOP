@@ -140,15 +140,15 @@ export function ContactForm({ leadId, known }: { leadId: string; known: Known })
 
 type Draft = { id: string; subject: string; body: string; status: 'drafted' | 'approved'; copied: boolean };
 
-// What to do now, per state. Each step's button is gold only when it's the step.
-const HINT = {
+// What to do now, per state. Each step's button is gold only when it's the step. `to` = their web form, when it goes there instead of Gmail.
+const hint = (to: { label: string } | null) => ({
   drafted: 'Read it, fix anything by hand, then approve it. Copying unlocks once it’s approved.',
-  approved: 'Copy it, paste it into a new Gmail message to the contact, and send it from there.',
-  copied: 'Sent it from Gmail? Mark it sent. Until then it stays under “Did you send these?” and can’t be edited.',
+  approved: to ? `Copy it, open their ${to.label}, paste it in and submit it there.` : 'Copy it, paste it into a new Gmail message to the contact, and send it from there.',
+  copied: `${to ? 'Submitted it in their form' : 'Sent it from Gmail'}? Mark it sent. Until then it stays under “Did you send these?” and can’t be edited.`,
   edited: 'You changed it. Save your edits; an approved draft goes back to needing approval.',
-} as const;
+});
 
-export function DraftEditor({ draft }: { draft: Draft }) {
+export function DraftEditor({ draft, to = null }: { draft: Draft; to?: { url: string; label: string } | null }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [pending, start] = useTransition();
@@ -166,7 +166,7 @@ export function DraftEditor({ draft }: { draft: Draft }) {
     <section aria-label="Draft" className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="font-semibold">Email draft</h3>
-        <span className="text-[14px] text-muted">{HINT[state]}</span>
+        <span className="text-[14px] text-muted">{hint(to)[state]}</span>
       </div>
       <label className={label}>
         Subject
@@ -205,6 +205,11 @@ export function DraftEditor({ draft }: { draft: Draft }) {
         >
           <Busy on={pending && doing === 'copy'}>Copy email</Busy>
         </button>
+        {to && draft.status === 'approved' && (
+          <a href={to.url} target="_blank" rel="noreferrer" className={secondary}>
+            Open their {to.label}
+          </a>
+        )}
         <button disabled={pending || !draft.copied || dirty} {...step('sent', state === 'copied')} onClick={() => run('sent', () => markSent(draft.id))}>
           <Busy on={pending && doing === 'sent'}>Mark sent</Busy>
         </button>

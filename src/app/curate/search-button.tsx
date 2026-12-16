@@ -12,7 +12,7 @@ const STEPS: [SearchStep, string][] = [
 ];
 
 /** Runs discover + preview on the server and shows its progress as it streams back. New companies join the list when it's done. */
-export function SearchButton() {
+export function SearchButton({ spent }: { spent: string }) {
   const router = useRouter();
   const [count, setCount] = useState(20);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -57,6 +57,7 @@ export function SearchButton() {
       ) : (
         <p role="status" className={`text-[13px] ${msg && !msg.ok ? 'text-red-800' : 'text-muted'}`}>
           {msg?.text ?? 'Searches Google Maps and the web for companies like the ones in team.md, skipping any SLOP already has. Takes a minute or two.'}
+          <span className="mt-1 block">Spent today on this server: {spent} at list price, before free monthly allowances.</span>
         </p>
       )}
     </form>

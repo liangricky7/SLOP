@@ -5,8 +5,10 @@ import { fold } from '@/db/normalize';
 import { currentSeason } from '@/db/season';
 import { guard } from '../guard';
 import { at, loadHistory, seasonsIn } from '../history';
-import { CONTACT_CLASS, CONTACT_LABEL, field, Site, SPONSOR_CLASS, SPONSOR_LABEL, who, type Contact, type Sponsor } from '../ui';
+import { CONTACT_CLASS, CONTACT_LABEL, field, secondary, Site, SPONSOR_CLASS, SPONSOR_LABEL, who, type Contact, type Sponsor } from '../ui';
 import { FilterForm, SponsorSelect } from './controls';
+import { Act } from '../drafts/controls';
+import { unReject } from '../actions/companies';
 
 type Params = Record<string, string | string[] | undefined>;
 const PIPELINE = { accepted: 'Accepted', discovered: 'Discovered', rejected: 'Rejected' } as const;
@@ -369,7 +371,10 @@ export default async function Companies({ searchParams }: { searchParams: Promis
                         </th>
                         {tab && (
                           <td className="border-b border-line px-3 py-1 text-xs">
-                            <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-muted' : ''}>{PIPELINE[c.status]}</span>
+                            <span className="inline-flex items-center gap-2">
+                              <span className={c.status === 'rejected' ? 'text-red-800 line-through' : c.status === 'discovered' ? 'text-muted' : ''}>{PIPELINE[c.status]}</span>
+                              {c.status === 'rejected' && <Act run={unReject.bind(null, c.id)} label="Un-reject" className={`${secondary} h-6 px-2 text-xs`} />}
+                            </span>
                           </td>
                         )}
                         <td className="whitespace-nowrap border-b border-line px-3 py-1">{ownerCell(c)}</td>

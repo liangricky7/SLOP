@@ -48,7 +48,8 @@ export async function undoDecision(leadId: string, kind: Decision): Promise<Resu
       : await db
           .update(leads)
           .set({ status: 'discovered', knowsFsae: false, acceptedAt: null, acceptedBy: null, ownerEmail: null })
-          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email), gt(leads.acceptedAt, UNDO_WINDOW), or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
+          // isNull(sheetRow): an un-rejected workbook lead never had a Curate decision to undo.
+          .where(and(eq(leads.id, leadId), eq(leads.status, 'accepted'), eq(leads.acceptedBy, me.email), eq(leads.ownerEmail, me.email), gt(leads.acceptedAt, UNDO_WINDOW), isNull(leads.sheetRow), or(isNull(leads.contactSource), ne(leads.contactSource, 'manual')),
             // A draft (maybe copied, maybe sent) would be orphaned and the company left open to a second member.
             notExists(db.select({ id: emails.id }).from(emails).where(eq(emails.leadId, leads.id)))))
           .returning({ id: leads.id });

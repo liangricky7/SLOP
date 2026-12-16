@@ -26,6 +26,8 @@ export function parseTemplate(id: string, raw: string): Template {
   const t = { id, pitch: field('pitch'), when: field('when'), genericHook: field('generic_hook'), versions };
   if (!t.pitch || !t.when || !t.genericHook || !versions['knows-fsae'] || !versions['new-to-fsae'])
     throw new Error(`context/templates/${id}.md needs pitch, when, generic_hook and both a knows-fsae and a new-to-fsae section.`);
+  // Without it a renewal would go out reading like a first contact.
+  if (!Object.values(versions).every((v) => v.body.includes('{{history}}'))) throw new Error(`context/templates/${id}.md: both sections need a {{history}} slot (last season's line; empty on a first contact).`);
   return t as Template;
 }
 
@@ -34,6 +36,35 @@ export async function loadTemplates(): Promise<Template[]> {
   const files = (await readdir(path.join(process.cwd(), 'context', 'templates')).catch(() => [])).filter((f) => f.endsWith('.md')).sort();
   if (!files.length) throw new Error('context/templates/ has no templates. Drafting needs at least one.');
   return Promise.all(files.map(async (f) => parseTemplate(f.slice(0, -3), await readContext(`templates/${f}`))));
+}
+
+export const RENEWAL = ['sponsor', 'declined', 'in_talks', 'replied', 'contacted'] as const;
+export type Renewal = (typeof RENEWAL)[number];
+
+/** context/renewal.md: one `state: line` per renewal state, read fresh on each call. */
+export function parseRenewal(raw: string): Record<Renewal, string> {
+  const text = raw.replace(/<!--[\s\S]*?-->/g, '');
+  const lines = Object.fromEntries(RENEWAL.map((k) => [k, text.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1].trim()]));
+  const missing = RENEWAL.filter((k) => !lines[k]);
+  if (missing.length) throw new Error(`context/renewal.md needs a line for: ${missing.join(', ')}.`);
+  return lines as Record<Renewal, string>;
+}
+
+type Row = { status: string; season: string | null };
+/**
+ * Whether a lead may be drafted in `season`, from its sent emails and sponsorships. Pure, so the
+ * rollover test can drive it with two dates. Refuses current-season contact, sponsors and declines;
+ * otherwise names the latest earlier season's state, which picks the renewal line (null = first contact).
+ */
+export function standing(sent: Row[], sponsors: Row[], season: string): { refuse: string } | { renewal: Renewal | null; since: string } {
+  if (sent.some((e) => e.season === season)) return { refuse: `Not drafted: already contacted in ${season}.` };
+  const now = sponsors.find((s) => s.season === season)?.status;
+  if (now === 'sponsor' || now === 'declined') return { refuse: `Not drafted: they’re marked ${now === 'sponsor' ? 'a sponsor' : 'declined'} for ${season}.` };
+  const since = [...sent, ...sponsors].map((r) => r.season ?? '').filter((s) => s && s < season).sort().at(-1);
+  if (!since) return { renewal: null, since: '' };
+  const sp = sponsors.find((s) => s.season === since)?.status as Renewal | undefined;
+  const replied = sent.some((e) => e.season === since && e.status === 'replied');
+  return { renewal: sp ?? (replied ? 'replied' : 'contacted'), since };
 }
 
 /** Put values into {{slots}}; a slot left over means a typo in the template, which must not reach an email. */
@@ -50,10 +81,11 @@ export function compose(
   lead: { companyName: string; contactName: string | null; knowsFsae: boolean },
   hook: string | null,
   sender: string,
+  history = '', // the renewal line, already filled; empty on a first contact
 ): { subject: string; body: string } {
   const v = t.versions[lead.knowsFsae ? 'knows-fsae' : 'new-to-fsae'];
   const first = lead.contactName ? personName(lead.contactName)?.[0] : undefined;
-  const slots = { company: lead.companyName, sender, greeting: first ? `Hi ${first},` : `Hello ${lead.companyName} team,` };
+  const slots = { company: lead.companyName, sender, greeting: first ? `Hi ${first},` : `Hello ${lead.companyName} team,`, history: history && `${history} ` };
   return { subject: fill(v.subject, slots), body: fill(v.body, { ...slots, hook: hook ?? fill(t.genericHook, slots) }) };
 }
 
@@ -79,24 +111,26 @@ export type DraftResult = { ok: boolean; message: string };
 
 /**
  * Draft one lead for its owner. Refuses anything that would break a rule:
- * not the owner's, contact-form only, already contacted / sponsoring / declined
- * this season, contacted in an earlier season (renewals aren't designed yet), or
- * already holding an open draft. Writes emails.subject/body once.
+ * not the owner's, form-only with no form link, already contacted / sponsoring /
+ * declined this season, or already holding an open draft. A company with an
+ * earlier season gets that season's renewal line. Writes emails.subject/body once.
  */
 export async function draft(leadId: string, me: { email: string; name: string }): Promise<DraftResult> {
   const season = currentSeason();
   const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
   if (!lead || lead.status !== 'accepted') return { ok: false, message: 'Not drafted: the lead isn’t accepted.' };
   if (lead.ownerEmail !== me.email) return { ok: false, message: 'Not drafted: only the owner drafts. Take it over first.' };
-  if (/contact form/i.test(lead.contactMethod ?? '')) return { ok: false, message: 'Not drafted: they take messages through a contact form, not email.' };
+  // The draft goes into their form, so it needs the form's link (hunt finds it, or the owner enters it).
+  if (/contact form/i.test(lead.contactMethod ?? '') && !lead.contactFormUrl)
+    return { ok: false, message: 'Not drafted: the team sheet says they take a contact form, and SLOP has no link to it. Search their site, or enter the form link by hand.' };
   const [past, sp] = await Promise.all([
     db.select({ status: emails.status, season: emails.season }).from(emails).where(eq(emails.leadId, leadId)),
-    db.select({ status: sponsorships.status }).from(sponsorships).where(and(eq(sponsorships.leadId, leadId), eq(sponsorships.season, season))),
+    db.select({ status: sponsorships.status, season: sponsorships.season }).from(sponsorships).where(eq(sponsorships.leadId, leadId)),
   ]);
   if (past.some((e) => e.status === 'drafted' || e.status === 'approved')) return { ok: false, message: 'It already has a draft. Edit that one, or kill it to start over.' };
-  if (past.some((e) => (e.status === 'sent' || e.status === 'replied') && e.season === season)) return { ok: false, message: `Not drafted: already contacted in ${season}.` };
-  if (sp[0]?.status === 'sponsor' || sp[0]?.status === 'declined') return { ok: false, message: `Not drafted: they’re marked ${sp[0].status === 'sponsor' ? 'a sponsor' : 'declined'} for ${season}.` };
-  if (past.some((e) => e.status === 'sent' || e.status === 'replied')) return { ok: false, message: 'Not drafted: contacted in an earlier season, and renewal emails aren’t designed yet (open question 8). Write this one by hand.' };
+  const st = standing(past.filter((e) => e.status === 'sent' || e.status === 'replied'), sp, season);
+  if ('refuse' in st) return { ok: false, message: st.refuse };
+  const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md'))[st.renewal], { season: st.since, company: lead.companyName }) : '';
 
   const templates = await loadTemplates();
   const page = lead.website ? await cheap.render(lead.website) : null;
@@ -115,7 +149,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
   const t = templates.find((x) => x.id === a.template) ?? templates[0];
   // Provenance: the hook must quote their own site, and every name or number in it must be there too.
   const hook = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
-  const { subject, body } = compose(t, lead, hook, me.name);
+  const { subject, body } = compose(t, lead, hook, me.name, history);
 
   // Insert only while the lead is still this member's and accepted, and nothing else opened a draft meanwhile.
   const rows = await db.transaction(async (tx) => {
@@ -127,6 +161,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
     return 1;
   });
   if (!rows) return { ok: false, message: 'Not drafted: the lead changed while drafting.' };
-  return { ok: true, message: hook ? `Drafted with the “${t.pitch}” template and a hook from their site.` : `Drafted with the “${t.pitch}” template and its generic opening (no usable fact found).` };
+  const how = hook ? 'a hook from their site' : 'its generic opening (no usable fact found)';
+  return { ok: true, message: `Drafted with the “${t.pitch}” template and ${how}${st.renewal ? `, as a follow-up to ${st.since}` : ''}.` };
 }
 
