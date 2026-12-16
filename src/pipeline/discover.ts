@@ -4,7 +4,7 @@ import { identityOf, normalizeCompany, normalizeDomain, sameCompany, type Compan
 import { leads } from '@/db/schema';
 import { ask, nullable } from '@/lib/anthropic';
 import { run } from '@/lib/key-prompt';
-import { places, web, type Hit } from '@/lib/search';
+import { places, placesReady, web, type Hit } from '@/lib/search';
 import { excluded } from './exclusions';
 
 /**
@@ -17,26 +17,35 @@ import { excluded } from './exclusions';
 
 type Planned = { bucket: string; source: 'places' | 'web'; query: string };
 
-const PLAN = (n: number) => `Plan web and map searches that find companies that might sponsor LSU TigerRacing, following "Who we look for" in the team context.
-Write ${n} search queries spread across the buckets there. Each query describes a kind of company (and, for the local bucket, a place); never name a specific company.
-Use source "places" for the local bucket (a Google Maps search) and "web" for every other bucket (a web search).`;
-
-const PLAN_SCHEMA = {
-  type: 'object',
-  properties: {
-    queries: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { bucket: { type: 'string' }, source: { type: 'string', enum: ['places', 'web'] }, query: { type: 'string' } },
-        required: ['bucket', 'source', 'query'],
-        additionalProperties: false,
+/** The planning request; without Places the schema allows only web. */
+export function planRequest(want: number, placesOk: boolean) {
+  const n = Math.max(4, Math.ceil(want / 4));
+  const task = `Plan web and map searches that find companies that might sponsor LSU TigerRacing, following "Who we look for" in the team context.
+Write ${n} search queries spread across the buckets there. Never name a specific company.
+Web searches: a query that only names a product category ("battery management system manufacturers") returns market reports and top-10 lists, not companies. Write queries that land on a page a company wrote about itself: its Formula SAE, Formula Student or student-team sponsorship, its university or education program, its university recruiting program, or its community giving. Pair the bucket's kind of company with one of those, e.g. "motor controller company Formula Student sponsorship".
+${
+  placesOk
+    ? 'Use source "places" for the local bucket (a Google Maps search: a kind of business and a place) and "web" for every other bucket.'
+    : 'Map search is unavailable this run: use source "web" for every bucket. For the local bucket, look for Louisiana companies that support LSU or local students.'
+}`;
+  const schema = {
+    type: 'object',
+    properties: {
+      queries: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { bucket: { type: 'string' }, source: { type: 'string', enum: placesOk ? ['places', 'web'] : ['web'] }, query: { type: 'string' } },
+          required: ['bucket', 'source', 'query'],
+          additionalProperties: false,
+        },
       },
     },
-  },
-  required: ['queries'],
-  additionalProperties: false,
-};
+    required: ['queries'],
+    additionalProperties: false,
+  };
+  return { task, input: `Plan searches for about ${want} new companies.`, schema, maxTokens: Math.max(1024, 64 * n) };
+}
 
 const NAME_TASK = `Each numbered item below is a web search result (title and excerpt). For each one, decide whether the page belongs to a company's own website — not a directory, list article, news story, marketplace, job board or social profile.
 If it does, give the company's name exactly as it is written in that item's title or excerpt. Otherwise give null.
@@ -72,14 +81,9 @@ export async function nameWebHits(hits: Hit[], askModel = ask): Promise<Hit[]> {
 /** Find up to `want` new companies. Shared by the terminal script and the Search button; returns the one-line summary. */
 export async function discover(want: number, log: (line: string, step?: 'plan' | 'search') => void = (l) => console.log(l)): Promise<{ inserted: number; summary: string }> {
   if (!Number.isInteger(want) || want < 1) throw new Error('The count must be a positive whole number.');
-  const n = Math.max(4, Math.ceil(want / 4));
+  const placesOk = placesReady();
   log('Planning searches from team.md', 'plan');
-  const { queries } = await ask<{ queries: Planned[] }>({
-    task: PLAN(n),
-    input: `Plan searches for about ${want} new companies.`,
-    schema: PLAN_SCHEMA,
-    maxTokens: Math.max(1024, 64 * n),
-  });
+  const { queries } = await ask<{ queries: Planned[] }>(planRequest(want, placesOk));
   // Every row, whatever its status: a rejected company must never come back as "new".
   const seen: CompanyIdentity[] = await db.select({ nameKey: leads.nameKey, domain: leads.domain }).from(leads);
   const tally = { inserted: 0, known: 0, excluded: 0, notACompany: 0, failedQueries: 0, failedInserts: 0 };
@@ -142,9 +146,11 @@ export async function discover(want: number, log: (line: string, step?: 'plan' |
   }
 
   if (queries.length && tally.failedQueries === queries.length) throw new Error(`every search failed. Last error: ${lastError}`);
+  const why = tally.failedQueries ? `some searches failed (last: ${lastError}) and the rest ran out` : 'the searches ran out';
   const summary =
     `Found ${tally.inserted} of ${want} wanted. Already known: ${tally.known}. Excluded: ${tally.excluded}. Not a company: ${tally.notACompany}. Failed searches: ${tally.failedQueries}. Failed saves: ${tally.failedInserts}.` +
-    (tally.inserted < want ? ` Shortfall of ${want - tally.inserted}: the searches ran out. Run again, or widen "Who we look for" in context/team.md.` : '');
+    (placesOk ? '' : ' Local map search is off until GOOGLE_PLACES_API_KEY is set in .env.local, so every bucket searched the web.') +
+    (tally.inserted < want ? ` Shortfall of ${want - tally.inserted}: ${why}. Run again, or widen "Who we look for" in context/team.md.` : '');
   return { inserted: tally.inserted, summary };
 }
 
