@@ -8,12 +8,14 @@ import { currentSeason } from '@/db/season';
 import { ask, nullable, readContext, supported } from '@/lib/anthropic';
 import { cheap } from '@/lib/render';
 
+const uncomment = (s: string) => s.replace(/<!--[\s\S]*?-->/g, '');
+
 type Version = 'knows-fsae' | 'new-to-fsae';
 export type Template = { id: string; pitch: string; when: string; genericHook: string; versions: Record<Version, { subject: string; body: string }> };
 
 /** Parse one context/templates/*.md file: `key: value` header lines, then `--- knows-fsae` / `--- new-to-fsae` sections. */
 export function parseTemplate(id: string, raw: string): Template {
-  const text = raw.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const text = uncomment(raw.replace(/\r\n/g, '\n'));
   const [head, ...parts] = text.split(/^--- (knows-fsae|new-to-fsae)\s*$/m);
   const field = (k: string) => head.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim(); // spaces or tabs only: a blank key must not take the next line
   const versions = {} as Template['versions'];
@@ -43,7 +45,7 @@ export type Renewal = (typeof RENEWAL)[number];
 
 /** context/renewal.md: one `state: line` per renewal state, read fresh on each call. */
 export function parseRenewal(raw: string): Record<Renewal, string> {
-  const text = raw.replace(/<!--[\s\S]*?-->/g, '');
+  const text = uncomment(raw);
   const lines = Object.fromEntries(RENEWAL.map((k) => [k, text.match(new RegExp(`^${k}:[ \\t]*(.+)$`, 'm'))?.[1].trim()]));
   const missing = RENEWAL.filter((k) => !lines[k]);
   if (missing.length) throw new Error(`context/renewal.md needs a line for: ${missing.join(', ')}.`);
@@ -107,13 +109,15 @@ ${writing}`;
  * A match drops the hook for the template's generic line, like a hook with no fact behind it.
  */
 const AI_TELLS = [
-  /[—–]/,
+  /—|(?<!\d)–|–(?!\d)/, // an en dash between digits is a range (1987–2020), not a tell
   /!/,
   /\bnot (just|only)\b/i,
   /\bI (came across|stumbled|noticed|hope|was (so |really |truly )?impressed)\b/i,
   /\b(delve|testament|tapestry|pivotal|underscores?|showcas\w*|innovati(ve|on)|cutting-edge|world-class|state-of-the-art|seamless\w*|unparalleled|renowned|unwavering|truly|genuinely|commitment to|dedication to|passion for|at the forefront|(vital|key|crucial) role)\b/i,
 ];
-export const aiTells = (hook: string) => AI_TELLS.some((re) => re.test(hook));
+/** The company's own name is never a tell: "Seamless Gutters" must not lose its hook. */
+export const aiTells = (hook: string, companyName = '') =>
+  AI_TELLS.some((re) => re.test(companyName ? hook.split(companyName).join('') : hook));
 
 const ANSWER = (ids: string[]) => ({
   type: 'object',
@@ -157,7 +161,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
   const history = st.renewal ? fill(parseRenewal(await readContext('renewal.md'))[st.renewal], { season: st.since, company: lead.companyName }) : '';
 
   const templates = await loadTemplates();
-  const writing = (await readContext('writing.md')).replace(/<!--[\s\S]*?-->/g, '').trim();
+  const writing = uncomment(await readContext('writing.md')).trim();
   const page = lead.website ? await cheap.render(lead.website) : null;
   const siteText = page?.text.slice(0, 8000) ?? '';
   const input = [
@@ -174,7 +178,7 @@ export async function draft(leadId: string, me: { email: string; name: string })
   const t = templates.find((x) => x.id === a.template) ?? templates[0];
   // Provenance: the hook must quote their own site, and every name or number in it must be there too.
   const sourced = supported(a.hook, a.evidence, siteText, lead.companyName) ? a.hook!.trim() : null;
-  const hook = sourced && !aiTells(sourced) ? sourced : null;
+  const hook = sourced && !aiTells(sourced, lead.companyName) ? sourced : null;
   const { subject, body } = compose(t, lead, hook, me.name, history);
 
   // Insert only while the lead is still this member's and accepted, with no open draft, and still draftable this season.

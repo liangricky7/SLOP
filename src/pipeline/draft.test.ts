@@ -46,6 +46,8 @@ test('a hook that reads machine-written is caught; a plain one passes', () => {
   ])
     assert.ok(aiTells(h), h);
   for (const h of ['You machine aluminum parts for offshore rigs out of Houma.', 'Your crew has been building custom trailers in Baton Rouge since 1987.']) assert.ok(!aiTells(h), h);
+  assert.ok(!aiTells('Seamless Gutters has fitted Baton Rouge homes from 1987–2020.', 'Seamless Gutters'), 'company name and year range are not tells');
+  assert.ok(aiTells('Seamless Gutters does seamless work.', 'Seamless Gutters'), 'the word outside the name still is');
 });
 
 test('a hook survives only when its quote and every name and number in it are on the page', () => {
