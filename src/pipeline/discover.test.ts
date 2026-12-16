@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Ask } from '../lib/anthropic';
 import { parse } from '../lib/render';
 import type { Hit } from '../lib/search';
-import { nameWebHits, ownSite } from './discover';
+import { nameWebHits, ownSite, planRequest } from './discover';
 import { normalizeDomain } from '../db/normalize';
 import { excluded } from './exclusions';
 import { score } from './preview';
@@ -79,4 +79,10 @@ test('review swarm: exclusions, own sites and builder domains on real-world name
   assert.equal(normalizeDomain('https://joes-garage.wixsite.com/home'), 'joes-garage.wixsite.com');
   assert.equal(normalizeDomain('https://linktr.ee/acme'), null);
   assert.equal(normalizeDomain('http://192.168.1.10'), null);
+});
+
+test('without a Places key the plan can only search the web', () => {
+  const sources = (ok: boolean) => (planRequest(20, ok).schema.properties.queries.items.properties.source.enum);
+  assert.deepEqual(sources(true), ['places', 'web']);
+  assert.deepEqual(sources(false), ['web']);
 });

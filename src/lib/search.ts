@@ -3,6 +3,7 @@
  * company; it only writes the queries that go in here (CLAUDE.md invariant 1).
  * Keys come from .env.local (they're not the Anthropic key, which never does).
  */
+import { NOT_A_COMPANY_SITE } from '@/db/normalize';
 import { spend } from './spend';
 
 /** One result exactly as the API returned it; `ref` is the Places id or the result URL. */
@@ -21,6 +22,9 @@ function key(name: string): string {
   if (!k) throw new Error(`${name} is not set in .env.local. Discovery needs it.`);
   return k;
 }
+
+/** False when the Places key is missing; Discover then plans every bucket for the web instead. */
+export const placesReady = () => !!process.env.GOOGLE_PLACES_API_KEY?.trim();
 
 // Baton Rouge; Places biases results toward here for the local bucket.
 const BATON_ROUGE = { latitude: 30.4515, longitude: -91.1871 };
@@ -59,12 +63,12 @@ export async function places(query: string): Promise<Hit[]> {
     }));
 }
 
-/** Tavily web search, basic depth (1 credit), US results. */
+/** Tavily web search, basic depth (1 credit), US results. Profile and wiki domains excluded. */
 export async function web(query: string): Promise<Hit[]> {
   const res = await fetch('https://api.tavily.com/search', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key('TAVILY_API_KEY')}` },
-    body: JSON.stringify({ query, search_depth: 'basic', max_results: 20, topic: 'general', country: 'united states' }),
+    body: JSON.stringify({ query, search_depth: 'basic', max_results: 20, topic: 'general', country: 'united states', exclude_domains: [...NOT_A_COMPANY_SITE, 'wikipedia.org'] }),
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`Tavily said ${res.status} for "${query}".`);

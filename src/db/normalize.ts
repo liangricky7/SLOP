@@ -19,7 +19,7 @@ export function normalizeCompany(name: string): string {
 }
 
 // A profile page on one of these says nothing about the company's own domain.
-const NOT_A_COMPANY_SITE = new Set([
+export const NOT_A_COMPANY_SITE = new Set([
   'facebook.com', 'fb.com', 'linkedin.com', 'instagram.com', 'x.com', 'twitter.com', 'yelp.com', 'google.com', 'g.page', 'goo.gl',
   'linktr.ee', 'yellowpages.com', 'bbb.org', 'nextdoor.com', 'etsy.com', 'youtube.com', 'tiktok.com',
 ]);
