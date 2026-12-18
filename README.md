@@ -41,7 +41,7 @@ Fill in `.env.local`:
 | Variable | What it's for |
 |---|---|
 | `DATABASE_URL` | Supabase Postgres connection string (transaction pooler, port 6543) |
-| `ALLOWED_EMAILS` | Comma-separated emails of the members allowed in |
+| `ALLOWED_EMAILS` | Comma-separated **Gmail addresses** of the members allowed in. Members sign in with their personal Google accounts, not LSU Outlook: LSU blocks app registration in its Microsoft tenant (decided 2026-12-17). Use the same Gmail addresses for owners when importing the sheet |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Google sign-in. Leave blank and the first `ALLOWED_EMAILS` entry is signed in automatically (dev only) |
 | `TAVILY_API_KEY` | Web search for Discover |
 | `GOOGLE_PLACES_API_KEY` | Local map search for Discover. Optional: without it, every search goes to the web |
