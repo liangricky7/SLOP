@@ -3,9 +3,10 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { importWorkbook, savePacket, saveContext, saveSignature, saveTemplate, dropMyCopy } from '../actions/settings';
+import { importWorkbook, reviewWorkbook, savePacket, saveContext, saveSignature, saveTemplate, dropMyCopy } from '../actions/settings';
+import type { WorkbookReview } from '../actions/settings';
 import { attempt, field, gold, label as labelClass, primary, secondary } from '../ui';
-import { SLOT_WORDS, SLOTS, tidy, type Scope, type SlotWord, type TemplateFields } from './files';
+import { EMAIL, SLOT_WORDS, SLOTS, tidy, type Scope, type SlotWord, type TemplateFields } from './files';
 import { LOGO, PROFILE_FIELDS, signatureHtml, type Profile } from '../signature';
 
 type Msg = { ok: boolean; message: string } | null;
@@ -162,23 +163,209 @@ function UploadResult({ msg, ok, failed }: { msg: Msg; ok: string; failed: strin
   );
 }
 
-/** Drop the team spreadsheet to import it. Re-runnable: companies already stored aren't added twice. */
+/** `same`: another sheet name this one is the same person as ('' = none); their companies take that name's email. */
+type Pick = { email: string; drop: boolean; same: string };
+
+/**
+ * Import the team spreadsheet in two steps: drop it and SLOP counts what it would do (nothing written), then the member
+ * picks the season, matches each owner name in the sheet to an email (or leaves it unowned), and presses Import.
+ * Re-runnable: companies already stored aren't added twice.
+ */
 export function WorkbookDrop() {
-  const { msg, busy, go } = useUpload(importWorkbook);
+  const router = useRouter();
+  const [file, setFile] = useState<File | null>(null);
+  const [review, setReview] = useState<WorkbookReview | null>(null);
+  const [season, setSeason] = useState('');
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function read(f: File, ownerColumn?: string) {
+    if (busy) return;
+    setBusy(true);
+    setMsg(null);
+    const form = new FormData();
+    form.set('file', f);
+    if (ownerColumn !== undefined) form.set('ownerColumn', ownerColumn);
+    const r = await attempt(reviewWorkbook(form));
+    setBusy(false);
+    if (!('review' in r)) return setMsg(r);
+    setFile(f);
+    setReview(r.review);
+    if (ownerColumn === undefined) setSeason(r.review.seasonGuess ?? '');
+    // A new file starts over; a new owner column keeps the picks for names it still has, and drops a merge into a name it lost.
+    const kept = ownerColumn === undefined ? {} : picks;
+    setPicks(Object.fromEntries(Object.keys(r.review.ownerNames).map((n) => {
+      const p = kept[n] ?? { email: r.review.suggest[n], drop: false, same: '' };
+      return [n, p.same in r.review.ownerNames ? p : { ...p, same: '' }];
+    })));
+  }
+
+  async function confirm() {
+    if (!file || !review || busy) return;
+    setBusy(true);
+    const form = new FormData();
+    form.set('file', file);
+    form.set('season', season);
+    form.set('ownerColumn', review.ownerColumn ?? '');
+    form.set('owners', JSON.stringify(Object.fromEntries(Object.keys(picks).map((n) => { const p = own(n); return [n, p.drop ? null : p.email.trim()]; }))));
+    const r = await attempt(importWorkbook(form));
+    setBusy(false);
+    setMsg(r);
+    if (r.ok) {
+      setReview(null);
+      setFile(null);
+      router.refresh();
+    }
+  }
+
+  /** The pick that decides a name's email: its own, or the one of the name it's the same person as. */
+  const own = (n: string) => (picks[n].same && picks[picks[n].same] ? picks[picks[n].same] : picks[n]);
+  const badEmail = (p: Pick) => !p.same && !p.drop && !EMAIL.test(p.email.trim());
+  const blocked = !season || Object.values(picks).some(badEmail);
+  const mergedInto = (n: string) => Object.keys(picks).filter((m) => picks[m].same === n);
 
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
-      <Drop onFile={go} className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
-        <p className="text-lg font-semibold">{busy ? 'Importing…' : 'Drop the sponsorship spreadsheet here'}</p>
-        <p className="text-[13px] text-muted">The Excel file named like “26-27 Sponsorships.xlsx”</p>
-        <FilePick accept=".xlsx" onFile={go} label="Or choose the file" disabled={busy} />
-      </Drop>
+    <div className="flex max-w-5xl flex-col gap-4">
+      {!review ? (
+        <Drop onFile={read} className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
+          <p className="text-lg font-semibold">{busy ? 'Reading…' : 'Drop the sponsorship spreadsheet here'}</p>
+          <p className="text-[13px] text-muted">The Excel file named like “26-27 Sponsorships.xlsx”, or its “Potentail Sponsors” tab saved as a CSV. Nothing is imported until you check it and press Import.</p>
+          <FilePick accept=".xlsx,.csv,text/csv" onFile={read} label="Or choose the file" disabled={busy} />
+        </Drop>
+      ) : (
+        <form
+          className="flex flex-col gap-5 rounded-lg border border-line bg-white p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            confirm();
+          }}
+        >
+          <div>
+            <p className="text-[13px] font-semibold text-muted">Check before importing</p>
+            <h2 className="text-lg font-bold">{file?.name}</h2>
+            <p className="text-[13px] text-muted">{review.rowsRead} rows read. Nothing has been imported yet.</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <label className={labelClass}>
+              Which season is this spreadsheet for?
+              <select value={season} onChange={(e) => setSeason(e.target.value)} required className={field}>
+                <option value="">Pick a season</option>
+                {review.seasons.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                    {s === review.seasonGuess ? ' (from the file name)' : ''}
+                  </option>
+                ))}
+              </select>
+              <span className="font-normal text-muted">Every email sent, sponsor and decline in the sheet is recorded under this season.</span>
+            </label>
+            <label className={labelClass}>
+              Which column names the member working each company?
+              <select value={review.ownerColumn ?? ''} disabled={busy} onChange={(e) => file && read(file, e.target.value)} className={field}>
+                <option value="">None: import every company unowned</option>
+                {review.headers.map((h) => (
+                  <option key={h} value={h}>{h}</option>
+                ))}
+              </select>
+              <span className="font-normal text-muted">{busy ? 'Reading…' : 'Unowned companies show Claim lead in Leads.'}</span>
+            </label>
+          </div>
+
+          {Object.keys(picks).length > 0 && (
+            <table className="w-full text-[13px]">
+              <caption className="pb-2 text-left">
+                <span className="font-semibold">Owners</span>
+                <span className="text-muted"> · Match each name in the sheet to the Gmail address they sign in to SLOP with. Someone who hasn’t joined SLOP yet keeps their companies and owns them once they sign in.</span>
+              </caption>
+              <thead className="text-left text-muted">
+                <tr className="border-b border-line">
+                  <th className="py-1.5 pr-3 font-semibold">Name in the sheet</th>
+                  <th className="py-1.5 pr-3 text-right font-semibold">Companies</th>
+                  <th className="py-1.5 pr-3 font-semibold">Email</th>
+                  <th className="py-1.5 pr-3 font-semibold">Same person as</th>
+                  <th className="py-1.5 font-semibold">Leave unowned</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(picks).map(([n, p]) => {
+                  const set = (x: Partial<Pick>) => setPicks({ ...picks, [n]: { ...p, ...x } });
+                  const e = p.email.trim().toLowerCase();
+                  const merged = mergedInto(n);
+                  // Only an unmerged name is offered as a target, and a name others point at can't point elsewhere: no chains.
+                  const targets = Object.keys(picks).filter((m) => m !== n && !picks[m].same);
+                  const note = p.same
+                    ? `Same person: these companies go with ${p.same}’s (${own(n).drop ? 'left unowned' : own(n).email.trim() || 'no email yet'}).`
+                    : merged.length
+                      ? `Also gets the companies under ${merged.join(', ')}. ${p.drop ? 'Unowned: anyone can claim them.' : badEmail(p) ? 'Enter an email, or leave them unowned.' : ''}`
+                      : p.drop ? 'Unowned: anyone can claim them.' : badEmail(p) ? 'Enter an email, or leave them unowned.' : review.members.includes(e) ? 'SLOP member.' : 'Hasn’t joined SLOP yet: kept for when they do.';
+                  return (
+                    <tr key={n} className="border-b border-line align-top">
+                      <td className="py-2 pr-3 font-semibold">{n}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{review.ownerNames[n]}</td>
+                      <td className="py-2 pr-3">
+                        <input type="email" aria-label={`Email for ${n}`} value={p.same ? own(n).email : p.email} disabled={p.drop || !!p.same} onChange={(ev) => set({ email: ev.target.value })} placeholder="name@gmail.com" aria-invalid={badEmail(p)} className={`${field} h-8 disabled:opacity-50`} />
+                        <p className={`pt-1 text-[12px] ${badEmail(p) ? 'font-semibold text-red-800' : 'text-muted'}`}>{note}</p>
+                      </td>
+                      <td className="py-2 pr-3">
+                        <select aria-label={`${n} is the same person as`} value={p.same} disabled={merged.length > 0} onChange={(ev) => set({ same: ev.target.value })} className={`${field} h-8 disabled:opacity-50`}>
+                          <option value="">Nobody else</option>
+                          {targets.map((m) => (
+                            <option key={m} value={m}>{m}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2">
+                        <label className={`flex items-center gap-1.5 pt-1.5 ${p.same ? 'opacity-50' : ''}`}>
+                          <input type="checkbox" checked={p.drop} disabled={!!p.same} onChange={(ev) => set({ drop: ev.target.checked })} />
+                          Typo, or not joining
+                        </label>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+
+          <ul className="flex flex-col gap-0.5 text-[13px] tabular-nums">
+            <li><strong>{review.leads}</strong> new companies{review.alreadyStored ? <>, <strong>{review.alreadyStored}</strong> already in SLOP (their sheet history is added)</> : null}
+              {review.repeats ? <>, <strong>{review.repeats}</strong> rows repeat a company named higher up (merged into it)</> : null}</li>
+            <li><strong>{review.sent}</strong> sent emails recorded{review.sentNoDate ? ` (${review.sentNoDate} without a date)` : ''} · <strong>{review.sponsor}</strong> sponsors · <strong>{review.declined}</strong> declined</li>
+            {review.conflicts.length > 0 && (
+              <li>
+                <details open>
+                  <summary className="cursor-pointer font-semibold text-red-800">{review.conflicts.length} companies are listed twice with different statuses. The first row is kept; check them.</summary>
+                  <ul className="pl-4 pt-1 text-muted">{review.conflicts.map((c) => <li key={c}>{c}</li>)}</ul>
+                </details>
+              </li>
+            )}
+            {review.skipped.length > 0 && (
+              <li>
+                <details>
+                  <summary className="cursor-pointer"><strong>{review.skipped.length}</strong> rows skipped</summary>
+                  <ul className="pl-4 pt-1 text-muted">{review.skipped.map((s) => <li key={s}>{s}</li>)}</ul>
+                </details>
+              </li>
+            )}
+          </ul>
+
+          <div className="flex items-center gap-3 border-t border-line pt-4">
+            <button type="submit" disabled={blocked || busy} aria-busy={busy} className={primary}>
+              {busy ? 'Importing…' : `Import ${review.leads + review.alreadyStored} companies into ${season || '…'}`}
+            </button>
+            <button type="button" disabled={busy} onClick={() => { setReview(null); setFile(null); setMsg(null); }} className={secondary}>Cancel</button>
+            {blocked && <p className="text-[13px] text-muted">{!season ? 'Pick a season first.' : 'Give every owner an email, or leave them unowned.'}</p>}
+          </div>
+        </form>
+      )}
       <UploadResult msg={msg} ok="Imported" failed="Not imported" />
       <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
-        <li>SLOP copies in every company from the spreadsheet’s “Potentail Sponsors” tab, with who was emailed and who sponsors.</li>
+        <li>SLOP copies in every company from the spreadsheet’s “Potentail Sponsors” tab, with who was emailed and who sponsors. A date with no year (“28-Jul”) is placed in the season you pick.</li>
         <li>Your spreadsheet is never changed.</li>
-        <li>The season comes from the file name: “26-27” means 2026-27.</li>
-        <li>Importing again is safe: companies SLOP already has aren’t added twice.</li>
+        <li>You pick the season. SLOP suggests one from the file name: “26-27” means 2026-27.</li>
+        <li>Importing again is safe: companies SLOP already has aren’t added twice, and a company someone already owns keeps its owner.</li>
       </ul>
     </div>
   );

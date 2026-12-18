@@ -5,11 +5,14 @@ import path from 'node:path';
 import { revalidatePath } from 'next/cache';
 import { guard } from '../guard';
 import { parseRenewal, parseTemplate } from '@/pipeline/draft';
-import { importSheet } from '@/pipeline/import-sheet';
+import { importSheet, reportText, type ImportReport } from '@/pipeline/import-sheet';
+import { currentSeason, importableSeasons, isSeason } from '@/db/season';
+import { members } from '@/lib/auth';
+import { seasonOfWorkbook } from '@/lib/sheet';
 import type { Result } from './companies';
 import { PACKET } from '../packet/file';
 import { memberDir, TEAM_DIR } from '@/lib/anthropic';
-import { EDITABLE, FIXED, SLOT_WORDS, TEAM_ONLY, templateText, type Scope, type TemplateFields } from '../settings/files';
+import { EDITABLE, EMAIL, FIXED, SLOT_WORDS, TEAM_ONLY, templateText, type Scope, type TemplateFields } from '../settings/files';
 import { PROFILE_FIELDS, type Profile } from '../signature';
 
 /**
@@ -77,11 +80,76 @@ export async function saveTemplate(file: string, f: TemplateFields, scope: Scope
   return write(file, text, `the “${f.pitch.trim()}” template`, scope, me.email);
 }
 
-/** Import a dropped copy of the team workbook. Read in memory, never written anywhere. */
+/** What the importing member sees before Import: counts, the owner column, and each sheet name with a suggested email. */
+export type WorkbookReview = ImportReport & {
+  seasonGuess: string | null;
+  seasons: string[];
+  members: string[];
+  /** Sheet owner name → suggested email ('' = none found). */
+  suggest: Record<string, string>;
+};
+
+function workbookFile(form: FormData): File | string {
+  const f = form.get('file');
+  return f instanceof File && /\.(xlsx|csv)$/i.test(f.name) ? f : 'That isn’t the sponsorship spreadsheet. Drop the Excel file named like “26-27 Sponsorships.xlsx”, or its “Potentail Sponsors” tab saved as a CSV.';
+}
+
+const opened = (e: unknown) => {
+  const m = (e as Error).message;
+  return /zip|central directory/i.test(m) ? 'that file couldn’t be opened as an Excel spreadsheet.' : m;
+};
+
+/** The owner column the member picked: '' = none, absent = guess. */
+const ownerColumnOf = (form: FormData) => {
+  const c = form.get('ownerColumn');
+  return typeof c === 'string' ? c || null : undefined;
+};
+
+/** Step 1: read the workbook and count what Import would do. Writes nothing. */
+export async function reviewWorkbook(form: FormData): Promise<{ ok: true; message: string; review: WorkbookReview } | { ok: false; message: string }> {
+  await guard();
+  const f = workbookFile(form);
+  if (typeof f === 'string') return { ok: false, message: f };
+  let seasonGuess: string | null = null;
+  try {
+    seasonGuess = seasonOfWorkbook(f.name);
+  } catch {}
+  try {
+    const r = await importSheet(await f.arrayBuffer(), f.name, { season: seasonGuess ?? currentSeason(), ownerColumn: ownerColumnOf(form), dryRun: true });
+    const team = members();
+    const suggest = Object.fromEntries(Object.keys(r.ownerNames).map((n) => [n, suggestEmail(n, team)]));
+    return { ok: true, message: '', review: { ...r, seasonGuess, seasons: importableSeasons(), members: team, suggest } };
+  } catch (e) {
+    return { ok: false, message: `Not imported: ${opened(e)}` };
+  }
+}
+
+/** An address is itself; "Sam Lee" is the one member address containing "sam", if exactly one does. */
+function suggestEmail(name: string, team: string[]): string {
+  if (EMAIL.test(name)) return name.toLowerCase();
+  const first = name.toLowerCase().split(/[\s,/&]+/)[0]?.replace(/[^a-z]/g, '');
+  const hits = first && first.length > 2 ? team.filter((e) => e.split('@')[0].replace(/[^a-z]/g, '').includes(first)) : [];
+  return hits.length === 1 ? hits[0] : '';
+}
+
+/** Step 2: import the workbook for the season and owners the member confirmed. Read in memory, never written anywhere. */
 export async function importWorkbook(form: FormData): Promise<Result> {
   const me = await guard();
-  const f = form.get('file');
-  if (!(f instanceof File) || !f.name.endsWith('.xlsx')) return { ok: false, message: 'That isn’t the sponsorship spreadsheet. Drop the Excel file named like “26-27 Sponsorships.xlsx”.' };
+  const f = workbookFile(form);
+  if (typeof f === 'string') return { ok: false, message: f };
+  const season = String(form.get('season') ?? '');
+  if (!isSeason(season)) return { ok: false, message: 'Not imported: pick which season this spreadsheet is for.' };
+  let owners: Record<string, string | null> = {};
+  try {
+    owners = JSON.parse(String(form.get('owners') ?? '{}'));
+  } catch {}
+  if (!owners || typeof owners !== 'object' || Array.isArray(owners)) return { ok: false, message: 'Not imported: the owner list didn’t come through. Try again.' };
+  for (const [name, email] of Object.entries(owners)) {
+    if (email === null) continue; // dropped: those companies stay unowned
+    const e = String(email).trim().toLowerCase();
+    if (!EMAIL.test(e)) return { ok: false, message: `Not imported: “${email}” for ${name} isn’t an email address. Fix it, or choose Leave unowned.` };
+    owners[name] = e;
+  }
   // One import at a time per server, and not during a Search: each reads the store once before inserting,
   // so two at once would insert the same company twice. Same globalThis pattern as Search's lock.
   const g = globalThis as { slopImporting?: string; slopSearching?: string };
@@ -89,12 +157,11 @@ export async function importWorkbook(form: FormData): Promise<Result> {
   if (busy) return { ok: false, message: `Not imported: ${busy} is importing or searching right now. Try again when it finishes.` };
   g.slopImporting = me.email;
   try {
-    const report = await importSheet(await f.arrayBuffer(), f.name);
+    const r = await importSheet(await f.arrayBuffer(), f.name, { season, owners, ownerColumn: ownerColumnOf(form) });
     revalidatePath('/', 'layout');
-    return { ok: true, message: report };
+    return { ok: true, message: reportText(f.name, r) };
   } catch (e) {
-    const m = (e as Error).message;
-    return { ok: false, message: `Not imported: ${/zip|central directory/i.test(m) ? 'that file couldn’t be opened as an Excel spreadsheet.' : m}` };
+    return { ok: false, message: `Not imported: ${opened(e)}` };
   } finally {
     g.slopImporting = undefined;
   }

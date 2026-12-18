@@ -78,3 +78,6 @@ export const templateText = (f: TemplateFields) =>
     toSlots(f.fresh.body.trim()),
     '',
   ].join('\n');
+
+/** Good enough to catch a typo or a name in the email box. */
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
