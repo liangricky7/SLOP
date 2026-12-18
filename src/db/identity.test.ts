@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { identityOf, normalizeCompany, normalizeDomain, sameCompany } from './normalize';
-import { seasonOf } from './season';
+import { dateInSeason, importableSeasons, isSeason, seasonOf } from './season';
 
 test('company names that differ only by case, punctuation or legal suffix collapse', () => {
   for (const n of ['Acme Inc.', 'ACME, LLC', 'acme', 'Acme Co', 'Acme Corp. Ltd']) assert.equal(normalizeCompany(n), 'acme');
@@ -38,4 +38,22 @@ test('review fixes: accents, apostrophes, initials, empty names, invalid dates',
   for (const w of ['m.facebook.com/acme', 'business.facebook.com/acme', 'sites.google.com/view/acme']) assert.equal(normalizeDomain(w), null);
   assert.equal(normalizeCompany('Acme & Co.'), 'acme');
   assert.throws(() => seasonOf(new Date('not a date')));
+});
+
+test('an import season is YYYY-YY with consecutive years, and the picker offers next season first', () => {
+  for (const s of ['2026-27', '2099-00']) assert.ok(isSeason(s), s);
+  for (const s of ['2026-28', '26-27', '2026-2027', '']) assert.ok(!isSeason(s), s);
+  const list = importableSeasons();
+  assert.ok(list.every(isSeason));
+  assert.equal(list[1], seasonOf(new Date()));
+});
+
+test('a yearless sheet date lands in the picked season, never in the future', () => {
+  const now = new Date('2026-12-17T12:00:00Z');
+  const iso = (m: number, d: number, s: string) => dateInSeason(m, d, s, now).toISOString().slice(0, 10);
+  assert.equal(iso(11, 23, '2026-27'), '2026-11-23');
+  assert.equal(iso(7, 28, '2026-27'), '2026-07-28'); // July 2027 hasn't happened: the July before the season
+  assert.equal(iso(7, 28, '2025-26'), '2026-07-28');
+  assert.equal(iso(3, 1, '2025-26'), '2026-03-01');
+  assert.equal(dateInSeason(12, 17, '2026-27', new Date('2026-12-17T10:00:00Z')).toISOString().slice(0, 10), '2026-12-17'); // today, before noon UTC
 });

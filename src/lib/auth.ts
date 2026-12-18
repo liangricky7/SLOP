@@ -21,7 +21,8 @@ export const signInReady = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
-const members = () =>
+/** Who may sign in, by email. */
+export const members = () =>
   (process.env.ALLOWED_EMAILS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
